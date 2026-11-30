@@ -36,7 +36,7 @@ VPC                    ← its layout places the subnets
     └── DB
 ```
 
-The builder also creates two containers you do not declare: a `subnet` service whose config has both `availability_zone` and `vpc` is placed in an implicit container named `<vpc>-<availability_zone>` inside that VPC, and a service of a VPC-bound type that names no VPC or subnet is placed in a subnet of the default VPC. A service that names exactly one subnet (`subnet`, `subnets` or `config.subnets`) is placed in that subnet instead, whatever its `availability_zone`; any other service with an `availability_zone` and a `vpc` is placed directly in that VPC.
+The builder also creates two containers you do not declare: a `subnet` service whose config has both `availability_zone` and `vpc` is placed in an implicit container named `<vpc>-<availability_zone>` inside that VPC, and a service of a VPC-bound type that names no VPC or subnet is placed in a subnet of the default VPC. A service that names exactly one subnet (`subnets` on the service, `config.subnets` or `config.subnet`) is placed in that subnet instead, whatever its `availability_zone`; any other service with an `availability_zone` and a `vpc` is placed directly in that VPC.
 
 Properties are resolved in this order:
 
@@ -257,8 +257,8 @@ the declared arrangement. Only properties the author wrote count; files that
 declare none of them, or only the shared properties, never warn.
 
 A **container** here is a service that holds others: another service names it
-as its `vpc`, `vnet`, `subnet` or `subnets` (in `config` or on the service), or
-it `runs` applications. Only for these are `size`, `minSize` and `maxSize`
+as its `config.vpc`, `config.vnet` or `config.subnet`, or in `subnets` (on the
+service or in `config`), or it `runs` applications. Only for these are `size`, `minSize` and `maxSize`
 counted as ignored; on any other element every engine applies them.
 
 ## Known limitations
