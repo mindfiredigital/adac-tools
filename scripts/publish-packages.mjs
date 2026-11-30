@@ -22,7 +22,7 @@
  *   node scripts/publish-packages.mjs --tarballs <dir> --dry-run  # dry run
  */
 
-import { execSync } from 'child_process';
+import { execSync, spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -43,8 +43,11 @@ const tarballsDir = tarballsArg ?? process.env.ADAC_TARBALLS;
 // The repository's .npmrc may map the @mindfiredigital scope to another
 // registry, and a scope mapping wins over --registry; name the scope too, so
 // both the "already published?" check and the publish go to npmjs.org.
-const REGISTRY_FLAGS =
-  '--registry=https://registry.npmjs.org/ --@mindfiredigital:registry=https://registry.npmjs.org/';
+const REGISTRY_ARGS = [
+  '--registry=https://registry.npmjs.org/',
+  '--@mindfiredigital:registry=https://registry.npmjs.org/',
+];
+const REGISTRY_FLAGS = REGISTRY_ARGS.join(' ');
 
 /** The packages that are published, in publish order. */
 const PUBLISH_ORDER = [
@@ -57,6 +60,35 @@ const PUBLISH_ORDER = [
 // ─── Helpers ───────────────────────────────────────────────
 function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+}
+
+/**
+ * `pnpm publish <tarball>`. The tarball path is one argument and is never read
+ * by a shell, except on Windows, where pnpm is a .cmd file that only a shell can
+ * start: there the command line is built with every argument quoted. Throws
+ * when pnpm cannot be started or exits with an error.
+ */
+function publishTarball(tarball) {
+  const args = [
+    'publish',
+    tarball,
+    '--access',
+    'public',
+    '--no-git-checks',
+    ...REGISTRY_ARGS,
+  ];
+  const options = { cwd: root, stdio: 'inherit', env: { ...process.env } };
+  const result =
+    process.platform === 'win32'
+      ? spawnSync(['pnpm', ...args.map((a) => `"${a}"`)].join(' '), {
+          ...options,
+          shell: true,
+        })
+      : spawnSync('pnpm', args, options);
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(`pnpm publish exited with code ${result.status}`);
+  }
 }
 
 /** Longest wait for one registry lookup. */
@@ -257,14 +289,7 @@ async function main() {
           `   🏜️  Would run: pnpm publish ${path.basename(tarball)} --access public --no-git-checks`
         );
       } else {
-        execSync(
-          `pnpm publish "${tarball}" --access public --no-git-checks ${REGISTRY_FLAGS}`,
-          {
-            cwd: root,
-            stdio: 'inherit',
-            env: { ...process.env },
-          }
-        );
+        publishTarball(tarball);
       }
       console.log(`   ✅ ${name}@${version} published successfully`);
       results.published.push(`${name}@${version}`);
