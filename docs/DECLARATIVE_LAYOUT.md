@@ -36,7 +36,9 @@ VPC                    ← its layout places the subnets
     └── DB
 ```
 
-The builder also creates two containers you do not declare: a `subnet` service whose config has both `availability_zone` and `vpc` is placed in an implicit container named `<vpc>-<availability_zone>` inside that VPC, and a service of a VPC-bound type that names no VPC or subnet is placed in a subnet of the default VPC. A service that names exactly one subnet (`subnets` on the service, `config.subnets` or `config.subnet`) is placed in that subnet instead, whatever its `availability_zone`; any other service with an `availability_zone` and a `vpc` is placed directly in that VPC.
+The builder also creates two containers you do not declare: a `subnet` service whose config has both `availability_zone` and `vpc` is placed in an implicit container named `<vpc>-<availability_zone>` inside that VPC, and a service of a VPC-bound type that names no VPC or subnet is placed in a subnet of the default VPC. A service that names exactly one subnet (`subnets` on the service, `config.subnets` or `config.subnet`) is placed in that subnet instead, whatever its `availability_zone`. A service that names several subnets that all belong to one VPC is placed in that VPC, even when its `config.vpc` names a different one: the subnets' VPC wins, and validation accepts the mismatch. Any other service with an `availability_zone` and a `vpc` is placed directly in that VPC, except a `subnet` service, which goes into the implicit `<vpc>-<availability_zone>` container as described above.
+
+Declare the VPC that such a subnet names. When `config.vpc` names a VPC the file does not declare, the implicit container is not attached anywhere, so it, the `subnet` services placed in it and everything inside those subnets are left out of the diagram. Nothing warns about this, and the validator accepts the file.
 
 Properties are resolved in this order:
 
