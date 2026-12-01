@@ -4,9 +4,7 @@ All notable changes to the adac-validator package will be documented in this fil
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-01
-
-First publication on npm.
+Not published: the validator is private and bundled into `@mindfiredigital/adac-diagram`.
 
 ### Added
 

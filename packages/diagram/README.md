@@ -135,7 +135,9 @@ if (optimizationResult) {
 
 ## See Also
 
-- [@mindfiredigital/adac-core](https://www.npmjs.com/package/@mindfiredigital/adac-core) — Core generation engine
+- [@mindfiredigital/adac-icons-aws](https://www.npmjs.com/package/@mindfiredigital/adac-icons-aws) — AWS icons (optional, install next to this package)
+- [@mindfiredigital/adac-core](https://github.com/mindfiredigital/adac-tools/tree/main/packages/core) — Core generation engine (bundled into this package)
+- [@mindfiredigital/adac-validator](https://github.com/mindfiredigital/adac-tools/tree/main/packages/validator) — ADAC validation (bundled into this package)
 - [@mindfiredigital/adac-cli](https://github.com/mindfiredigital/adac-tools/tree/main/packages/cli) — CLI argument parsing (bundled into this package)
 - [@mindfiredigital/adac-compliance](https://github.com/mindfiredigital/adac-tools/tree/main/packages/compliance) — Compliance checking (bundled into this package)
 

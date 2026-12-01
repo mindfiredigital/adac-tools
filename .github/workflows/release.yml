@@ -36,16 +36,15 @@ jobs:
       - name: Check the release set
         run: node scripts/verify-release.cjs --static
 
-      # the AWS icons that are published are the files committed in git;
-      # nothing is downloaded during a release.
-      # Builds the four release packages and what they are built from (15 of the
-      # 21 workspace packages, in dependency order); web, web-server, vscode,
-      # doc, layout and templates are not published and are built in CI.
+      # nothing is downloaded during a release: the icons and mappings that are
+      # built are the files committed in git.
+      # Builds the release packages (adac-core, adac-diagram) and what they are
+      # built from, which includes the bundled validator and icons-aws (15 of
+      # the 21 workspace packages, in dependency order); web, web-server,
+      # vscode, doc, layout and templates are not published and are built in CI.
       - name: Build Packages
         run: >-
           pnpm
-          --filter "@mindfiredigital/adac-validator..."
-          --filter "@mindfiredigital/adac-icons-aws..."
           --filter "@mindfiredigital/adac-core..."
           --filter "@mindfiredigital/adac-diagram..."
           run build

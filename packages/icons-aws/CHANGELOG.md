@@ -4,9 +4,7 @@ All notable changes to the adac-icons-aws package will be documented in this fil
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-01
-
-First release as a standalone package.
+Not published yet: `@mindfiredigital/adac-diagram` 0.2.0 uses the 0.0.1 that is on npm.
 
 ### Added
 

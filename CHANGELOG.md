@@ -37,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [@mindfiredigital/adac-diagram 0.2.0] - 2026-12-01
 
-Released together with `@mindfiredigital/adac-validator` 0.1.0 and `@mindfiredigital/adac-icons-aws` 0.1.0 (see their [changelogs](#per-package-changelogs)). `@mindfiredigital/adac-core` stays at 0.1.0.
+This is the only package published in this release. The validator is bundled into it, AWS icons come from the `@mindfiredigital/adac-icons-aws` 0.0.1 already on npm, and `@mindfiredigital/adac-core` stays at 0.1.0.
 
 ### Added
 

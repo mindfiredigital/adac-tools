@@ -10,7 +10,7 @@ ADAC is a comprehensive ecosystem for generating high-quality multi-cloud archit
 ## Install
 
 ```bash
-npm install -g @mindfiredigital/adac-diagram@0.2.0 @mindfiredigital/adac-icons-aws@0.1.0
+npm install -g @mindfiredigital/adac-diagram@0.2.0 @mindfiredigital/adac-icons-aws
 adac --version   # 0.2.0
 ```
 
