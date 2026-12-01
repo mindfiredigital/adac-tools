@@ -8,10 +8,6 @@ All notable changes to the adac-core package will be documented in this file.
 
 - Core integration features
 
-### Changed
-
-- License updated to MIT
-
 ### Fixed
 
 - Various bug fixes

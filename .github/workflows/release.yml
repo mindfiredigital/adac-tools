@@ -36,8 +36,9 @@ jobs:
       - name: Check the release set
         run: node scripts/verify-release.cjs --static
 
-      # nothing is downloaded during a release: the icons and mappings that are
-      # built are the files committed in git.
+      # the build downloads no icons or mappings: it uses the files committed in
+      # git. (The install and the smoke stage do reach npmjs.org: the smoke
+      # tests install adac-icons-aws from it.)
       # Builds the release packages (adac-core, adac-diagram) and what they are
       # built from, which includes the bundled validator and icons-aws (15 of
       # the 21 workspace packages, in dependency order); web, web-server,
