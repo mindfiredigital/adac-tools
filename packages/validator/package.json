@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "description": "Schema validator for ADAC architecture definitions",
   "author": "Mindfire Digital",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",

@@ -2,7 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/@mindfiredigital/adac-diagram)](https://www.npmjs.com/package/@mindfiredigital/adac-diagram)
 [![CI Status](https://img.shields.io/github/actions/workflow/status/mindfiredigital/adac-tools/ci.yml)](https://github.com/mindfiredigital/adac-tools/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Monorepo managed with pnpm](https://img.shields.io/badge/managed%20with-pnpm-blue)](https://pnpm.io)
 
 ADAC is a comprehensive ecosystem for generating high-quality multi-cloud architecture diagrams (currently supporting AWS and GCP). It provides a powerful command-line interface (CLI), a developer-friendly core engine, and a modern Web UI for both programmatic and visual diagram creation.
@@ -258,7 +258,7 @@ This project adheres to a [Code of Conduct](CODE_OF_CONDUCT.md) that we expect a
 
 ## 📄 License
 
-This project is licensed under the MIT License - see [LICENSE](LICENSE) file for details. The ADAC specification repository (adac-specification) is licensed under Apache-2.0.
+This project is licensed under the Apache License 2.0 - see [LICENSE](LICENSE) file for details.
 
 ---
 

@@ -259,7 +259,10 @@ function runStatic() {
         pkg.publishConfig && pkg.publishConfig.access === 'public',
         `${name}: publishConfig.access is not "public"`
       );
-      expect(pkg.license === 'MIT', `${name}: license is ${pkg.license}`);
+      expect(
+        pkg.license === 'Apache-2.0',
+        `${name}: license is ${pkg.license}`
+      );
       expect(
         pkg.engines && pkg.engines.node === '>=20',
         `${name}: engines.node is not ">=20"`

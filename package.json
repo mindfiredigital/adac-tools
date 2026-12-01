@@ -35,7 +35,7 @@
     "diagram"
   ],
   "author": "Mindfire Digital",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "dependencies": {
     "adm-zip": "^0.6.0",
     "axios": "^1.18.1",
