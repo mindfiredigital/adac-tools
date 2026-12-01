@@ -1,6 +1,6 @@
 # ADAC - Architecture Diagram As Code
 
-[![npm version](https://img.shields.io/npm/v/@mindfiredigital/adac-diagram)](https://www.npmjs.com/package/@mindfiredigital/adac-diagram)
+[![npm version](https://img.shields.io/npm/v/@mindfiredigital/adac-diagram?label=adac-diagram)](https://www.npmjs.com/package/@mindfiredigital/adac-diagram)
 [![CI Status](https://img.shields.io/github/actions/workflow/status/mindfiredigital/adac-tools/ci.yml)](https://github.com/mindfiredigital/adac-tools/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Monorepo managed with pnpm](https://img.shields.io/badge/managed%20with-pnpm-blue)](https://pnpm.io)
@@ -10,10 +10,13 @@ ADAC is a comprehensive ecosystem for generating high-quality multi-cloud archit
 ## Install
 
 ```bash
-npm install -g @mindfiredigital/adac-diagram @mindfiredigital/adac-icons-aws
+npm install -g @mindfiredigital/adac-diagram@0.2.0 @mindfiredigital/adac-icons-aws@0.1.0
+adac --version   # 0.2.0
 ```
 
 AWS icons come from `@mindfiredigital/adac-icons-aws`. Install both packages in the same command (or in the same project). Without it, diagrams are drawn without icons. GCP and Azure icons are not available from npm yet.
+
+Version 0.2.0 adds declarative layout and styling: see the [declarative layout guide](docs/DECLARATIVE_LAYOUT.md). It changes the default padding and removes the `dagre` engine; the [changelog](CHANGELOG.md) lists every change and how to keep the 0.1.0 layout.
 
 ## 📂 Project Overview & Structure
 

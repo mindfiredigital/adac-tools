@@ -29,6 +29,8 @@ npm install -g @mindfiredigital/adac-diagram @mindfiredigital/adac-icons-aws
 
 AWS icons come from `@mindfiredigital/adac-icons-aws`. Install both packages in the same command (or in the same project). Without it, diagrams are drawn without icons. GCP and Azure icons are not available from npm yet.
 
+What changed in each version, and how to keep the 0.1.0 layout, is in the [changelog](https://github.com/mindfiredigital/adac-tools/blob/main/packages/diagram/CHANGELOG.md).
+
 ### Generate a diagram
 
 ```bash

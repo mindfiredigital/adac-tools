@@ -25,8 +25,9 @@ All notable changes to the adac-diagram package will be documented in this file.
 
 ### Migration
 
-- To get the previous layout back, set `layoutOptions.defaults: none`.
-- To keep using the `custom` engine, set `layout: custom` in the file, `layoutOptions.engine: custom`, or pass `--layout custom`.
+- To get the 0.1.0 layout back (40 px padding and no default profile), set `layoutOptions.defaults: none`.
+- Files that used `layout: dagre` must switch to `elk` or `custom`.
+- To draw with the `custom` engine, set `layout: custom` or `layoutOptions.engine: custom` in the file, or pass `--layout custom`. When nothing is set the engine is `elk`, as in 0.1.0.
 
 ---
 
