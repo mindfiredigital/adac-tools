@@ -9,8 +9,8 @@
  * Modes:
  *   --static          checks 1 to 5 (no build, no network)
  *   --pack <dir>      packs the four packages into <dir> with
- *                     `pnpm pack --pack-destination <dir>` and runs checks 6 to 10
- *   --smoke <dir>     runs smoke tests S1 to S8 with the tarballs in <dir>,
+ *                     `pnpm pack --pack-destination <dir>` and runs checks 6 to 11
+ *   --smoke <dir>     runs smoke tests S1 to S9 with the tarballs in <dir>,
  *                     using the `node` that runs this script
  *   (no argument)     --static, then --pack into a temporary folder, then
  *                     --smoke on that folder
@@ -607,9 +607,31 @@ function runPack(dir) {
       }
     }
   );
+
+  // adac-diagram is installed on its own in smoke test S9, so nothing from
+  // @mindfiredigital may be listed in its manifest or loaded by its bundles
+  check('11', `${DIAGRAM} needs no other @mindfiredigital package`, () => {
+    const { tar } = tarballs.get(DIAGRAM);
+    const manifest = packed.get(DIAGRAM);
+    for (const field of ['dependencies', 'optionalDependencies']) {
+      const own = Object.keys(manifest[field] || {}).filter((n) =>
+        n.startsWith('@mindfiredigital/')
+      );
+      expect(own.length === 0, `${DIAGRAM}: ${field} lists ${own.join(', ')}`);
+    }
+    const bundles = tar.names.filter((n) => /^dist\/[^/]+\.(c|m)?js$/.test(n));
+    for (const file of bundles) {
+      for (const spec of moduleSpecifiers(file, tar.readText(file), 'bundle')) {
+        expect(
+          !spec.startsWith('@mindfiredigital/'),
+          `${DIAGRAM}: ${file} loads ${spec}`
+        );
+      }
+    }
+  });
 }
 
-// ─── Smoke tests S1 to S8 ──────────────────────────────────
+// ─── Smoke tests S1 to S9 ──────────────────────────────────
 
 const quote = (a) => (process.platform === 'win32' ? `"${a}"` : a);
 
@@ -675,6 +697,7 @@ function runSmoke(dir) {
     );
     for (const sample of [
       'aws.adac.yaml',
+      'aws_declarative_layout.adac.yaml',
       'gcp.adac.yaml',
       'azure_enterprise_saas.adac.yaml',
     ]) {
@@ -1039,6 +1062,43 @@ function runSmoke(dir) {
           expect(
             r.code === 0,
             `tsc failed with moduleResolution ${resolution}:\n${r.out}`
+          );
+        }
+      }
+    );
+
+    step(
+      'S9',
+      'diagram alone validates and draws a declarative and a legacy file',
+      () => {
+        const folder = freshProject();
+        install(folder, ['diagram']);
+        noProblems(folder);
+        const scope = path.join(folder, 'node_modules', '@mindfiredigital');
+        const installed = fs.readdirSync(scope);
+        expect(
+          installed.length === 1 && installed[0] === 'adac-diagram',
+          `expected only adac-diagram under @mindfiredigital, found: ${installed.join(', ')}`
+        );
+        const cli = localCli(folder);
+        for (const [sample, kind] of [
+          ['aws_declarative_layout.adac.yaml', 'declarative'],
+          ['aws.adac.yaml', 'legacy'],
+        ]) {
+          const v = node([cli, 'validate', `yamls/${sample}`], folder);
+          expect(
+            v.code === 0,
+            `${kind} (${sample}): adac validate exited ${v.code}:\n${v.out}`
+          );
+          const r = draw(cli, folder, sample, `${kind}.svg`);
+          expect(
+            r.code === 0,
+            `${kind} (${sample}): adac diagram exited ${r.code}:\n${r.out}`
+          );
+          expect(r.svg.length > 0, `${kind} (${sample}): no SVG was written`);
+          expect(
+            !/Cannot find module/.test(r.out + v.out),
+            `${kind} (${sample}): a module is missing:\n${v.out}${r.out}`
           );
         }
       }
