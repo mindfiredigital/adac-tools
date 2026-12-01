@@ -1,6 +1,6 @@
 {
   "name": "@mindfiredigital/adac-validator",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Schema validator for ADAC architecture definitions",
   "author": "Mindfire Digital",
   "license": "Apache-2.0",

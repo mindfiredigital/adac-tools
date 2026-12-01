@@ -1,6 +1,6 @@
 {
   "name": "@mindfiredigital/adac-diagram",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Generate architecture diagrams from ADAC YAML: the adac CLI and a JavaScript API",
   "author": "Mindfire Digital",
   "license": "Apache-2.0",
