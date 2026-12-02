@@ -33,7 +33,7 @@
     "@mindfiredigital/adac-parser": "workspace:*"
   },
   "devDependencies": {
-    "vitest": "^4.0.18",
+    "vitest": "^4.1.12",
     "tsup": "^8.0.0",
     "typescript": "^5.0.0"
   },
