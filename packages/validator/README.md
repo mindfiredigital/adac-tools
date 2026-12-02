@@ -74,4 +74,4 @@ const result = validateAdacConfig(config, {
 
 ## License
 
-MIT
+Apache-2.0. See [LICENSE](LICENSE).

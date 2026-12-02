@@ -29,6 +29,8 @@ npm install -g @mindfiredigital/adac-diagram @mindfiredigital/adac-icons-aws
 
 AWS icons come from `@mindfiredigital/adac-icons-aws`. Install both packages in the same command (or in the same project). Without it, diagrams are drawn without icons. GCP and Azure icons are not available from npm yet.
 
+What changed in each version, and how to keep the 0.1.0 layout, is in the [changelog](https://github.com/mindfiredigital/adac-tools/blob/main/packages/diagram/CHANGELOG.md).
+
 ### Generate a diagram
 
 ```bash
@@ -133,10 +135,12 @@ if (optimizationResult) {
 
 ## See Also
 
-- [@mindfiredigital/adac-core](https://www.npmjs.com/package/@mindfiredigital/adac-core) — Core generation engine
+- [@mindfiredigital/adac-icons-aws](https://www.npmjs.com/package/@mindfiredigital/adac-icons-aws) — AWS icons (optional, install next to this package)
+- [@mindfiredigital/adac-core](https://github.com/mindfiredigital/adac-tools/tree/main/packages/core) — Core generation engine (bundled into this package)
+- [@mindfiredigital/adac-validator](https://github.com/mindfiredigital/adac-tools/tree/main/packages/validator) — ADAC validation (bundled into this package)
 - [@mindfiredigital/adac-cli](https://github.com/mindfiredigital/adac-tools/tree/main/packages/cli) — CLI argument parsing (bundled into this package)
 - [@mindfiredigital/adac-compliance](https://github.com/mindfiredigital/adac-tools/tree/main/packages/compliance) — Compliance checking (bundled into this package)
 
 ## License
 
-MIT
+Apache-2.0. See [LICENSE](LICENSE).

@@ -37,7 +37,7 @@ export default defineConfig({
   // require("@mindfiredigital/adac-validator") that this bundle cannot see;
   // from source, the validator is bundled like every other workspace package,
   // and diagram needs no dependency on it.
-  esbuildOptions(options) {
+  esbuildOptions(options, { format }) {
     options.alias = {
       ...options.alias,
       '@mindfiredigital/adac-core': path.resolve(
@@ -45,6 +45,18 @@ export default defineConfig({
         '../core/src/index.ts'
       ),
     };
+    // The ES module bundle holds CommonJS modules that call require(), and an
+    // ES module has none: esbuild's stand-in throws "Dynamic require of ... is
+    // not supported" while the file loads. This package runs in Node only, so
+    // the bundle gets a real require.
+    if (format === 'esm') {
+      options.banner = {
+        js: [
+          "import { createRequire as __adacCreateRequire } from 'node:module';",
+          'const require = __adacCreateRequire(import.meta.url);',
+        ].join('\n'),
+      };
+    }
   },
   // Fix for __dirname in bundled code
   shims: true,

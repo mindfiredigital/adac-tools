@@ -2,16 +2,17 @@
 /**
  * verify-release.cjs
  *
- * Verifies that the four release packages are fit to publish. It exits with
- * code 1 on the first violated check, prints one line per check, and never
- * publishes anything.
+ * Verifies that the release packages (adac-core and adac-diagram) are fit to
+ * publish. It exits with code 1 on the first violated check, prints one line
+ * per check, and never publishes anything.
  *
  * Modes:
  *   --static          checks 1 to 5 (no build, no network)
- *   --pack <dir>      packs the four packages into <dir> with
+ *   --pack <dir>      packs the release packages into <dir> with
  *                     `pnpm pack --pack-destination <dir>` and runs checks 6 to 10
  *   --smoke <dir>     runs smoke tests S1 to S8 with the tarballs in <dir>,
- *                     using the `node` that runs this script
+ *                     using the `node` that runs this script; adac-icons-aws
+ *                     is installed from npmjs.org
  *   (no argument)     --static, then --pack into a temporary folder, then
  *                     --smoke on that folder
  *
@@ -37,23 +38,25 @@ const ROOT = path.resolve(process.env.ADAC_ROOT || path.join(__dirname, '..'));
 const PACKAGES_DIR = path.join(ROOT, 'packages');
 const rootRequire = createRequire(path.join(ROOT, 'package.json'));
 
-/** The release set, in publish order. */
-const RELEASE = [
-  '@mindfiredigital/adac-validator',
-  '@mindfiredigital/adac-icons-aws',
-  '@mindfiredigital/adac-core',
-  '@mindfiredigital/adac-diagram',
-];
-const [VALIDATOR, ICONS, CORE, DIAGRAM] = RELEASE;
-const ICONS_AWS = ICONS;
+/**
+ * The release set, in publish order: the publish allow-list. adac-core 0.1.0 is
+ * already on npm, so the publish skips it; adac-diagram is the package that
+ * ships. adac-validator is private and bundled into both; adac-icons-aws is not
+ * published from here (the smoke tests install the one on npm).
+ */
+const RELEASE = ['@mindfiredigital/adac-core', '@mindfiredigital/adac-diagram'];
+const [CORE, DIAGRAM] = RELEASE;
+const VALIDATOR = '@mindfiredigital/adac-validator';
+const ICONS_AWS = '@mindfiredigital/adac-icons-aws';
+/** The AWS icon package as users get it: the latest version on npmjs.org. */
+const ICONS_FROM_NPM = ICONS_AWS;
+const NPMJS = 'https://registry.npmjs.org/';
 
 const MB = 1024 * 1024;
 /** Largest unpacked size of each tarball. */
 const MAX_UNPACKED = {
   [DIAGRAM]: 60 * MB,
   [CORE]: 30 * MB,
-  [VALIDATOR]: 2 * MB,
-  [ICONS]: 35 * MB,
 };
 
 /** Files that each tarball must contain. */
@@ -71,14 +74,6 @@ const REQUIRED_FILES = {
     'dist/index.js',
     'dist/index.mjs',
     'dist/index.d.ts',
-    'README.md',
-    'LICENSE',
-  ],
-  [VALIDATOR]: [
-    'dist/index.js',
-    'dist/index.cjs',
-    'dist/index.d.ts',
-    'dist/index.d.cts',
     'README.md',
     'LICENSE',
   ],
@@ -212,22 +207,16 @@ function ts() {
 function runStatic() {
   console.log('Static checks');
 
-  check(
-    '1',
-    'the publish allow-list is exactly the four release packages',
-    () => {
-      const text = readText(path.join(ROOT, 'scripts', 'publish-packages.mjs'));
-      const match = /PUBLISH_ORDER\s*=\s*\[([\s\S]*?)\]/.exec(text);
-      expect(match, 'scripts/publish-packages.mjs has no PUBLISH_ORDER list');
-      const names = [...match[1].matchAll(/['"]([^'"]+)['"]/g)].map(
-        (m) => m[1]
-      );
-      expect(
-        JSON.stringify(names) === JSON.stringify(RELEASE),
-        `allow-list is ${JSON.stringify(names)}, expected ${JSON.stringify(RELEASE)}`
-      );
-    }
-  );
+  check('1', 'the publish allow-list is exactly the release packages', () => {
+    const text = readText(path.join(ROOT, 'scripts', 'publish-packages.mjs'));
+    const match = /PUBLISH_ORDER\s*=\s*\[([\s\S]*?)\]/.exec(text);
+    expect(match, 'scripts/publish-packages.mjs has no PUBLISH_ORDER list');
+    const names = [...match[1].matchAll(/['"]([^'"]+)['"]/g)].map((m) => m[1]);
+    expect(
+      JSON.stringify(names) === JSON.stringify(RELEASE),
+      `allow-list is ${JSON.stringify(names)}, expected ${JSON.stringify(RELEASE)}`
+    );
+  });
 
   check('2', 'every changeset names only the release packages', () => {
     const dir = path.join(ROOT, '.changeset');
@@ -259,7 +248,10 @@ function runStatic() {
         pkg.publishConfig && pkg.publishConfig.access === 'public',
         `${name}: publishConfig.access is not "public"`
       );
-      expect(pkg.license === 'MIT', `${name}: license is ${pkg.license}`);
+      expect(
+        pkg.license === 'Apache-2.0',
+        `${name}: license is ${pkg.license}`
+      );
       expect(
         pkg.engines && pkg.engines.node === '>=20',
         `${name}: engines.node is not ">=20"`
@@ -340,6 +332,12 @@ function runStatic() {
           `${name} is not private and is in the publish allow-list`
         );
       }
+      // the validator is bundled into core and diagram, never published
+      const validator = readWorkspace().get(VALIDATOR);
+      expect(
+        validator && validator.pkg.private === true,
+        `${VALIDATOR} is not private`
+      );
     }
   );
 }
@@ -533,31 +531,8 @@ function runPack(dir) {
     }
   });
 
-  check(
-    '8',
-    'the icon tarball holds every mapped icon and nothing else junk',
-    () => {
-      const { tar } = tarballs.get(ICONS);
-      expect(tar.has('mappings/icon-map.json'), 'no mappings/icon-map.json');
-      const map = JSON.parse(tar.readText('mappings/icon-map.json'));
-      const files = [...new Set(Object.values(map))];
-      const missing = files.filter((f) => !tar.has(`assets/${f}`));
-      expect(
-        missing.length === 0,
-        `${missing.length} of ${files.length} mapped icons are not in assets/ (first: ${missing[0]})`
-      );
-      const junk = tar.names.filter((n) =>
-        /(^|\/)\.DS_Store$|\.(zip|pptx)$/i.test(n)
-      );
-      expect(
-        junk.length === 0,
-        `the tarball contains ${junk.slice(0, 3).join(', ')}`
-      );
-    }
-  );
-
-  check('9', 'no declaration file imports an unpublished package', () => {
-    for (const name of [DIAGRAM, CORE, VALIDATOR]) {
+  check('8', 'no declaration file imports an unpublished package', () => {
+    for (const name of RELEASE) {
       const { tar } = tarballs.get(name);
       for (const file of tar.names.filter((n) => /\.d\.[cm]?ts$/.test(n))) {
         for (const spec of moduleSpecifiers(
@@ -575,10 +550,10 @@ function runPack(dir) {
   });
 
   check(
-    '10',
+    '9',
     'every bare module a bundle loads is a built-in or a dependency',
     () => {
-      for (const name of [DIAGRAM, CORE, VALIDATOR]) {
+      for (const name of RELEASE) {
         const { tar } = tarballs.get(name);
         const dependencies = Object.keys(packed.get(name).dependencies || {});
         const bundles = tar.names.filter((n) =>
@@ -604,6 +579,42 @@ function runPack(dir) {
       }
     }
   );
+
+  // adac-diagram is the package that ships and is installed on its own in smoke
+  // test S8, so nothing from @mindfiredigital may be listed in its manifest,
+  // loaded by its bundles or imported by its declaration files
+  check('10', `${DIAGRAM} needs no other @mindfiredigital package`, () => {
+    const { tar } = tarballs.get(DIAGRAM);
+    const manifest = packed.get(DIAGRAM);
+    for (const field of ['dependencies', 'optionalDependencies']) {
+      const own = Object.keys(manifest[field] || {}).filter((n) =>
+        n.startsWith('@mindfiredigital/')
+      );
+      expect(own.length === 0, `${DIAGRAM}: ${field} lists ${own.join(', ')}`);
+    }
+    const bundles = tar.names.filter((n) => /^dist\/[^/]+\.(c|m)?js$/.test(n));
+    for (const file of bundles) {
+      for (const spec of moduleSpecifiers(file, tar.readText(file), 'bundle')) {
+        expect(
+          !spec.startsWith('@mindfiredigital/'),
+          `${DIAGRAM}: ${file} loads ${spec}`
+        );
+      }
+    }
+    const declarations = tar.names.filter((n) => /\.d\.[cm]?ts$/.test(n));
+    for (const file of declarations) {
+      for (const spec of moduleSpecifiers(
+        file,
+        tar.readText(file),
+        'declaration'
+      )) {
+        expect(
+          !spec.startsWith('@mindfiredigital/'),
+          `${DIAGRAM}: ${file} imports ${spec}`
+        );
+      }
+    }
+  });
 }
 
 // ─── Smoke tests S1 to S8 ──────────────────────────────────
@@ -672,6 +683,7 @@ function runSmoke(dir) {
     );
     for (const sample of [
       'aws.adac.yaml',
+      'aws_declarative_layout.adac.yaml',
       'gcp.adac.yaml',
       'azure_enterprise_saas.adac.yaml',
     ]) {
@@ -683,6 +695,14 @@ function runSmoke(dir) {
     return folder;
   };
 
+  // A short name ("diagram") is the packed tarball; anything else is a package
+  // spec fetched from npmjs.org (the scope is pinned there too, in case a user
+  // .npmrc maps @mindfiredigital to another registry).
+  const sources = (names) => [
+    `--@mindfiredigital:registry=${NPMJS}`,
+    ...names.map((n) => tgz[n] || n),
+  ];
+
   const install = (folder, names) => {
     const r = npm(
       [
@@ -690,7 +710,7 @@ function runSmoke(dir) {
         '--no-audit',
         '--no-fund',
         '--loglevel=error',
-        ...names.map((n) => tgz[n]),
+        ...sources(names),
       ],
       folder
     );
@@ -707,7 +727,7 @@ function runSmoke(dir) {
         '--no-audit',
         '--no-fund',
         '--loglevel=error',
-        ...names.map((n) => tgz[n]),
+        ...sources(names),
       ],
       base
     );
@@ -789,34 +809,30 @@ function runSmoke(dir) {
   const step = (label, text, fn) => check(label, text, fn);
 
   {
-    step(
-      'S1',
-      'validator, icons-aws, core and diagram draw AWS with icons',
-      () => {
-        const folder = freshProject();
-        install(folder, ['validator', 'icons-aws', 'core', 'diagram']);
-        noProblems(folder);
-        const r = draw(localCli(folder), folder, 'aws.adac.yaml', 'out.svg');
-        expect(r.code === 0, `adac exited ${r.code}:\n${r.out}`);
-        for (const text of FORBIDDEN_ICON_MESSAGES) {
-          expect(
-            !r.out.includes(text),
-            `the output contains "${text}":\n${r.out}`
-          );
-        }
+    step('S1', 'diagram with icons-aws from npm draws AWS with icons', () => {
+      const folder = freshProject();
+      install(folder, ['diagram', ICONS_FROM_NPM]);
+      noProblems(folder);
+      const r = draw(localCli(folder), folder, 'aws.adac.yaml', 'out.svg');
+      expect(r.code === 0, `adac exited ${r.code}:\n${r.out}`);
+      for (const text of FORBIDDEN_ICON_MESSAGES) {
         expect(
-          countIcons(r.svg) >= 10,
-          `the SVG has ${countIcons(r.svg)} icons, expected at least 10`
+          !r.out.includes(text),
+          `the output contains "${text}":\n${r.out}`
         );
       }
-    );
+      expect(
+        countIcons(r.svg) >= 10,
+        `the SVG has ${countIcons(r.svg)} icons, expected at least 10`
+      );
+    });
 
     step(
       'S2',
       'without icons-aws, AWS draws with one message naming the package',
       () => {
         const folder = freshProject();
-        install(folder, ['validator', 'core', 'diagram']);
+        install(folder, ['diagram']);
         const r = draw(localCli(folder), folder, 'aws.adac.yaml', 'out.svg');
         expect(r.code === 0, `adac exited ${r.code}:\n${r.out}`);
         expect(r.svg.length > 0, 'out.svg was not written');
@@ -833,7 +849,7 @@ function runSmoke(dir) {
       'GCP and Azure draw without icons and say no icon package exists',
       () => {
         const folder = freshProject();
-        install(folder, ['validator', 'core', 'diagram']);
+        install(folder, ['diagram']);
         for (const [sample, provider] of [
           ['gcp.adac.yaml', 'GCP'],
           ['azure_enterprise_saas.adac.yaml', 'Azure'],
@@ -856,7 +872,7 @@ function runSmoke(dir) {
       'a global install of diagram and icons-aws draws AWS with icons',
       () => {
         const prefix = path.join(base, 'prefix-s4');
-        installGlobal(prefix, ['diagram', 'icons-aws']);
+        installGlobal(prefix, ['diagram', ICONS_FROM_NPM]);
         expect(
           fs.existsSync(globalShim(prefix)),
           `no adac command at ${globalShim(prefix)}`
@@ -885,7 +901,7 @@ function runSmoke(dir) {
         const prefix = path.join(base, 'prefix-s5');
         installGlobal(prefix, ['diagram']);
         const folder = freshProject();
-        install(folder, ['icons-aws']);
+        install(folder, [ICONS_FROM_NPM]);
         const r = draw(globalCli(prefix), folder, 'aws.adac.yaml', 'out.svg');
         expect(r.code === 0, `adac exited ${r.code}:\n${r.out}`);
         expect(
@@ -897,26 +913,40 @@ function runSmoke(dir) {
 
     step(
       'S6',
-      'core loads with require and import and draws AWS with icons',
+      'diagram loads with require and import, draws with icons and validates',
       () => {
         const folder = freshProject();
-        install(folder, ['core', 'validator', 'icons-aws']);
+        install(folder, ['diagram', ICONS_FROM_NPM]);
+        const yaml = loadDependency('js-yaml');
+        const sample = yaml.load(
+          fs.readFileSync(path.join(ROOT, 'yamls', 'aws.adac.yaml'), 'utf8')
+        );
+        fs.writeFileSync(path.join(folder, 'aws.json'), JSON.stringify(sample));
+        // what each script prints: the icon count of the AWS sample, then the
+        // validator's verdict on the AWS sample and on an empty object
+        const body = [
+          "const yaml = fs.readFileSync('yamls/aws.adac.yaml', 'utf8');",
+          "const r = await d.generateDiagramSvg(yaml, 'elk');",
+          "const valid = d.validateAdacConfig(JSON.parse(fs.readFileSync('aws.json', 'utf8'))).valid;",
+          "console.log('ICONS=' + (r.svg.match(/data:image\\//g) || []).length);",
+          "console.log('RESULT=' + valid + ',' + d.validateAdacConfig({}).valid);",
+        ];
         fs.writeFileSync(
           path.join(folder, 's6.cjs'),
           [
             "const fs = require('fs');",
-            "const core = require('@mindfiredigital/adac-core');",
-            "core.generateDiagramSvg(fs.readFileSync('yamls/aws.adac.yaml', 'utf8'), 'elk')",
-            "  .then((r) => console.log('ICONS=' + (r.svg.match(/data:image\\//g) || []).length));",
+            "const d = require('@mindfiredigital/adac-diagram');",
+            '(async () => {',
+            ...body,
+            '})();',
           ].join('\n')
         );
         fs.writeFileSync(
           path.join(folder, 's6.mjs'),
           [
             "import fs from 'fs';",
-            "import * as core from '@mindfiredigital/adac-core';",
-            "const r = await core.generateDiagramSvg(fs.readFileSync('yamls/aws.adac.yaml', 'utf8'), 'elk');",
-            "console.log('ICONS=' + (r.svg.match(/data:image\\//g) || []).length);",
+            "import * as d from '@mindfiredigital/adac-diagram';",
+            ...body,
           ].join('\n')
         );
         // Node resolves the package name to "main" (dist/index.js, CommonJS), so
@@ -927,9 +957,8 @@ function runSmoke(dir) {
           path.join(folder, 's6-esm-entry.mjs'),
           [
             "import fs from 'fs';",
-            "import * as core from '@mindfiredigital/adac-core/dist/index.mjs';",
-            "const r = await core.generateDiagramSvg(fs.readFileSync('yamls/aws.adac.yaml', 'utf8'), 'elk');",
-            "console.log('ICONS=' + (r.svg.match(/data:image\\//g) || []).length);",
+            "import * as d from '@mindfiredigital/adac-diagram/dist/index.mjs';",
+            ...body,
           ].join('\n')
         );
         for (const script of ['s6.cjs', 's6.mjs', 's6-esm-entry.mjs']) {
@@ -940,57 +969,24 @@ function runSmoke(dir) {
             m && Number(m[1]) >= 10,
             `${script}: the SVG has ${m ? m[1] : 'no'} icons, expected at least 10`
           );
+          expect(
+            r.out.includes('RESULT=true,false'),
+            `${script}: expected valid for the AWS sample and invalid for {}:\n${r.out}`
+          );
         }
       }
     );
 
-    step('S7', 'the validator loads with require and import', () => {
-      const folder = freshProject();
-      install(folder, ['validator']);
-      const yaml = loadDependency('js-yaml');
-      const sample = yaml.load(
-        fs.readFileSync(path.join(ROOT, 'yamls', 'aws.adac.yaml'), 'utf8')
-      );
-      fs.writeFileSync(path.join(folder, 'aws.json'), JSON.stringify(sample));
-      fs.writeFileSync(
-        path.join(folder, 's7.cjs'),
-        [
-          "const v = require('@mindfiredigital/adac-validator');",
-          "const cfg = require('./aws.json');",
-          "console.log('RESULT=' + v.validateAdacConfig(cfg).valid + ',' + v.validateAdacConfig({}).valid);",
-        ].join('\n')
-      );
-      fs.writeFileSync(
-        path.join(folder, 's7.mjs'),
-        [
-          "import fs from 'fs';",
-          "import * as v from '@mindfiredigital/adac-validator';",
-          "const cfg = JSON.parse(fs.readFileSync('aws.json', 'utf8'));",
-          "console.log('RESULT=' + v.validateAdacConfig(cfg).valid + ',' + v.validateAdacConfig({}).valid);",
-        ].join('\n')
-      );
-      for (const script of ['s7.cjs', 's7.mjs']) {
-        const r = node([script], folder);
-        expect(r.code === 0, `${script} exited ${r.code}:\n${r.out}`);
-        expect(
-          r.out.includes('RESULT=true,false'),
-          `${script}: expected valid for the AWS sample and invalid for {}:\n${r.out}`
-        );
-      }
-    });
-
     step(
-      'S8',
+      'S7',
       'TypeScript compiles the main exports with skipLibCheck: false',
       () => {
         const folder = freshProject();
-        install(folder, ['diagram', 'core', 'validator']);
+        install(folder, ['diagram']);
         fs.writeFileSync(
           path.join(folder, 'index.ts'),
           [
-            "import { generateDiagram } from '@mindfiredigital/adac-diagram';",
-            "import { generateDiagramSvg, type GenerationResult } from '@mindfiredigital/adac-core';",
-            "import { validateAdacConfig, type AdacConfig } from '@mindfiredigital/adac-validator';",
+            "import { generateDiagram, generateDiagramSvg, validateAdacConfig, type AdacConfig, type GenerationResult } from '@mindfiredigital/adac-diagram';",
             '',
             'export async function main(yaml: string, config: AdacConfig): Promise<GenerationResult> {',
             '  validateAdacConfig(config);',
@@ -1036,6 +1032,43 @@ function runSmoke(dir) {
           expect(
             r.code === 0,
             `tsc failed with moduleResolution ${resolution}:\n${r.out}`
+          );
+        }
+      }
+    );
+
+    step(
+      'S8',
+      'diagram alone validates and draws a declarative and a legacy file',
+      () => {
+        const folder = freshProject();
+        install(folder, ['diagram']);
+        noProblems(folder);
+        const scope = path.join(folder, 'node_modules', '@mindfiredigital');
+        const installed = fs.readdirSync(scope);
+        expect(
+          installed.length === 1 && installed[0] === 'adac-diagram',
+          `expected only adac-diagram under @mindfiredigital, found: ${installed.join(', ')}`
+        );
+        const cli = localCli(folder);
+        for (const [sample, kind] of [
+          ['aws_declarative_layout.adac.yaml', 'declarative'],
+          ['aws.adac.yaml', 'legacy'],
+        ]) {
+          const v = node([cli, 'validate', `yamls/${sample}`], folder);
+          expect(
+            v.code === 0,
+            `${kind} (${sample}): adac validate exited ${v.code}:\n${v.out}`
+          );
+          const r = draw(cli, folder, sample, `${kind}.svg`);
+          expect(
+            r.code === 0,
+            `${kind} (${sample}): adac diagram exited ${r.code}:\n${r.out}`
+          );
+          expect(r.svg.length > 0, `${kind} (${sample}): no SVG was written`);
+          expect(
+            !/Cannot find module/.test(r.out + v.out),
+            `${kind} (${sample}): a module is missing:\n${v.out}${r.out}`
           );
         }
       }

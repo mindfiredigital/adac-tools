@@ -19,7 +19,7 @@
     "prepare": "husky",
     "cli": "node packages/diagram/dist/cli.js",
     "setup:icons": "pnpm --filter @mindfiredigital/adac-icons-aws run setup-icons && pnpm --filter @mindfiredigital/adac-icons-gcp run setup-icons && pnpm --filter @mindfiredigital/adac-icons-azure run setup-icons",
-    "prerelease:pack": "pnpm setup:icons && pnpm build",
+    "prerelease:pack": "pnpm build",
     "release:pack": "node scripts/pack-release.js",
     "release:publish": "node scripts/publish-packages.mjs",
     "release:publish:dry-run": "node scripts/publish-packages.mjs --dry-run",
@@ -35,7 +35,7 @@
     "diagram"
   ],
   "author": "Mindfire Digital",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "dependencies": {
     "adm-zip": "^0.6.0",
     "axios": "^1.18.1",
@@ -57,7 +57,7 @@
     "@types/express": "^5.0.6",
     "@types/fs-extra": "^11.0.4",
     "@types/js-yaml": "^4.0.9",
-    "@types/node": "^25.9.5",
+    "@types/node": "^26.6.11",
     "@typescript-eslint/eslint-plugin": "^8.64.0",
     "@typescript-eslint/parser": "^8.64.0",
     "@vercel/node": "^5.8.24",

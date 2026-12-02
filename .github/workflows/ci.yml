@@ -19,12 +19,14 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: [22]
+        node-version: [26]
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
 
+      # no "version" input: the pnpm version (11.21.0) is the "packageManager"
+      # field in package.json, the only place it is set
       - name: Install pnpm
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
 
@@ -74,7 +76,7 @@ jobs:
         run: pnpm run test:coverage
 
       - name: Upload coverage artifacts
-        if: matrix.node-version == 22 && always()
+        if: matrix.node-version == 26 && always()
         uses: actions/upload-artifact@v7
         with:
           name: coverage-report-node-${{ matrix.node-version }}
@@ -86,10 +88,10 @@ jobs:
       - name: Validate frozen lockfile
         run: git diff --exit-code pnpm-lock.yaml
 
-  # The packages are built and packed once, on Node 22 (pnpm 11 needs it), in
-  # build-and-test. This job installs those same tarballs and runs them on
-  # Node 20, the oldest version they declare. It builds nothing; the install
-  # is only for the script's own helpers (js-yaml, typescript).
+  # The packages are built and packed once, on Node 26, in build-and-test.
+  # This job installs those same tarballs and runs them on Node 20, the oldest
+  # version they declare. It builds nothing; the install is only for the
+  # script's own helpers (js-yaml, typescript).
   smoke-node-20:
     name: Smoke test on Node 20
     needs: build-and-test
@@ -102,10 +104,10 @@ jobs:
       - name: Install pnpm
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 26
         uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version: 26
           cache: 'pnpm'
 
       - name: Install dependencies

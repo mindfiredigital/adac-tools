@@ -1,7 +1,7 @@
 /**
  * publish-packages.mjs
  *
- * Publishes the four listed packages to https://registry.npmjs.org/, in the
+ * Publishes the listed packages to https://registry.npmjs.org/, in the
  * order of PUBLISH_ORDER (a package is published after the packages it
  * depends on). No other workspace package is published.
  *
@@ -49,10 +49,12 @@ const REGISTRY_ARGS = [
 ];
 const REGISTRY_FLAGS = REGISTRY_ARGS.join(' ');
 
-/** The packages that are published, in publish order. */
+/**
+ * The packages that are published, in publish order. adac-core 0.1.0 is already
+ * on npm, so it is skipped until its version changes; adac-validator is private
+ * and bundled into both; adac-icons-aws is not published from here.
+ */
 const PUBLISH_ORDER = [
-  '@mindfiredigital/adac-validator',
-  '@mindfiredigital/adac-icons-aws',
   '@mindfiredigital/adac-core',
   '@mindfiredigital/adac-diagram',
 ];

@@ -27,7 +27,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version: 26
           cache: 'pnpm'
 
       - name: Install Dependencies
@@ -36,16 +36,16 @@ jobs:
       - name: Check the release set
         run: node scripts/verify-release.cjs --static
 
-      # the AWS icons that are published are the files committed in git;
-      # nothing is downloaded during a release.
-      # Builds the four release packages and what they are built from (15 of the
-      # 21 workspace packages, in dependency order); web, web-server, vscode,
-      # doc, layout and templates are not published and are built in CI.
+      # the build downloads no icons or mappings: it uses the files committed in
+      # git. (The install and the smoke stage do reach npmjs.org: the smoke
+      # tests install adac-icons-aws from it.)
+      # Builds the release packages (adac-core, adac-diagram) and what they are
+      # built from, which includes the bundled validator and icons-aws (15 of
+      # the 21 workspace packages, in dependency order); web, web-server,
+      # vscode, doc, layout and templates are not published and are built in CI.
       - name: Build Packages
         run: >-
           pnpm
-          --filter "@mindfiredigital/adac-validator..."
-          --filter "@mindfiredigital/adac-icons-aws..."
           --filter "@mindfiredigital/adac-core..."
           --filter "@mindfiredigital/adac-diagram..."
           run build

@@ -4,18 +4,18 @@ All notable changes to the adac-validator package will be documented in this fil
 
 ## [Unreleased]
 
+Not published: the validator is private and bundled into `@mindfiredigital/adac-diagram`.
+
 ### Added
 
-- Validator enhancements
+- Validates ADAC 0.1 and 0.2 files.
+- Supports `layoutOptions`, `layoutOptions.defaults` (`v1` or `none`), `visual.layout`, `visual.style` and connection `layout` and `bidirectional`.
+- CommonJS and ES module builds with TypeScript types.
 
 ### Changed
 
-- License updated to MIT
-- Added module field for ESM support
-
-### Fixed
-
-- Edge cases in schema validation
+- Licensed under Apache-2.0.
+- Requires Node 20 or newer.
 
 ## [0.0.1] - 2026-01-15
 
