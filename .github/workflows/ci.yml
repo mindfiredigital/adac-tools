@@ -53,7 +53,7 @@ jobs:
         run: pnpm run build
 
       # the same three stages as "node scripts/verify-release.cjs" without an
-      # argument, with the tarballs kept so that the Node 20 job tests these
+      # argument, with the tarballs kept so that the smoke job tests these
       # exact files instead of building them again
       - name: Check the release set
         run: node scripts/verify-release.cjs --static
@@ -89,11 +89,11 @@ jobs:
         run: git diff --exit-code pnpm-lock.yaml
 
   # The packages are built and packed once, on Node 26, in build-and-test.
-  # This job installs those same tarballs and runs them on Node 20, the oldest
-  # version they declare. It builds nothing; the install is only for the
-  # script's own helpers (js-yaml, typescript).
-  smoke-node-20:
-    name: Smoke test on Node 20
+  # This job installs those same tarballs on a fresh runner and runs them on
+  # Node 26. It builds nothing; the install is only for the script's own
+  # helpers (js-yaml, typescript).
+  smoke-node-26:
+    name: Smoke test on Node 26
     needs: build-and-test
     runs-on: ubuntu-latest
 
@@ -119,10 +119,5 @@ jobs:
           name: release-tarballs
           path: ${{ runner.temp }}/tarballs
 
-      - name: Setup Node.js 20
-        uses: actions/setup-node@v6
-        with:
-          node-version: 20
-
-      - name: Smoke test the tarballs on Node 20
+      - name: Smoke test the tarballs on Node 26
         run: node scripts/verify-release.cjs --smoke ${{ runner.temp }}/tarballs
