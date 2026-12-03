@@ -1,19 +1,43 @@
-import fs from 'fs-extra';
 import { parseAdacFromContent } from '@mindfiredigital/adac-parser';
 import { buildElkGraph } from '@mindfiredigital/adac-layout-elk';
-import { validateAdacConfig } from '@mindfiredigital/adac-schema';
-import { ComplianceChecker } from '@mindfiredigital/adac-compliance';
+import {
+  unsupportedLayoutEngineWarning,
+  validateAdacConfig,
+  type AdacConfig,
+} from '@mindfiredigital/adac-validator';
 import {
   OptimizerEngine,
   type OptimizationResult,
-} from '@mindfiredigital/adac-optimizer';
+} from '@mindfiredigital/adac-layout-core';
 import { renderSvg } from './renderer.js';
 
+let fsPromise: Promise<typeof import('fs-extra')> | undefined;
+
+const getFs = () => (fsPromise ??= import('fs-extra').then((m) => m.default));
+
 type CostPeriod = 'hourly' | 'daily' | 'monthly' | 'yearly';
+export type DiagramLayoutEngine = 'elk' | 'custom' | 'orthogonal' | 'tsm';
+
+export type ComplianceTooltipMap = Record<
+  string,
+  { frameworks: string[]; violations: string[] }
+>;
+
+export type ComplianceTooltipProvider = (
+  adac: AdacConfig
+) => ComplianceTooltipMap | Promise<ComplianceTooltipMap>;
+
+export type IconResolver = (iconName: string) => Promise<string | null>;
 
 export interface GenerationResult {
   svg: string;
   logs: string[];
+  /**
+   * Non-fatal problems found while generating (an unsupported layout engine,
+   * deprecated options, missing icons, ...), without the `Warning: ` prefix
+   * that their entry in `logs` carries.
+   */
+  warnings: string[];
   duration: number;
   optimizationResult?: OptimizationResult;
 }
@@ -22,28 +46,39 @@ const optimizer = new OptimizerEngine();
 
 export async function generateDiagramSvg(
   inputContent: string,
-  layoutOverride?: 'elk' | 'dagre' | 'custom',
+  layoutOverride?: DiagramLayoutEngine,
   validate: boolean = false,
   costData?: Record<string, number>,
   period: CostPeriod = 'monthly',
-  skipOptimizer: boolean = false
+  skipOptimizer: boolean = false,
+  complianceProvider?: ComplianceTooltipProvider,
+  iconResolver?: IconResolver
 ): Promise<GenerationResult> {
   const logs: string[] = [];
+  const warnings: string[] = [];
   const start = Date.now();
   const log = (msg: string) =>
     logs.push(`[${new Date().toISOString()}] ${msg}`);
+  const warn = (message: string) => {
+    warnings.push(message);
+    log(`Warning: ${message}`);
+  };
 
   try {
     log('Starting diagram generation.');
     const adac = parseAdacFromContent(inputContent, { validate: false });
 
     if (validate) {
-      const validation = validateAdacConfig(adac);
+      const validation = validateAdacConfig(adac, {
+        // a --layout override, otherwise the validator reads the file's own engine
+        engine: layoutOverride,
+      });
       if (!validation.valid) {
         throw new Error(
           `Schema validation failed:\n${validation.errors?.join('\n')}`
         );
       }
+      validation.warnings?.forEach(warn);
       log('Schema validation passed.');
     }
 
@@ -68,29 +103,39 @@ export async function generateDiagramSvg(
       }
     }
 
-    const graph = buildElkGraph(adac);
-    const engine = layoutOverride || adac.layout || 'elk';
-    const checker = new ComplianceChecker();
-    const { byService } = checker.checkCompliance(adac);
+    // the CLI / caller override, then layoutOptions.engine, then the top-level
+    // layout; ELK when none is declared (the declarative layout needs it)
+    const engine = normalizeLayoutEngine(
+      layoutOverride ?? adac.layoutOptions?.engine ?? adac.layout ?? 'elk'
+    );
+    // validation has already reported this when it ran
+    if (!validate) {
+      const unsupported = unsupportedLayoutEngineWarning(adac, engine);
+      if (unsupported) warn(unsupported);
+    }
+    const graph = await buildElkGraph(adac, {
+      // icon-sized nodes and the declarative container rules are the ELK look
+      declarativeStyle: engine === 'elk',
+      // which default layout options were filled in, for explaining a diagram
+      onDebug: (message) => log(message),
+      // validation has already reported deprecated aliases
+      onWarning: (message) => {
+        if (validate && /is deprecated/.test(message)) return;
+        warn(message);
+      },
+    });
 
-    const complianceTooltipMap: Record<
-      string,
-      { frameworks: string[]; violations: string[] }
-    > = {};
-    for (const [serviceId, results] of Object.entries(byService)) {
-      const frameworks = results.map((r) => r.framework);
-      const violations: string[] = [];
+    let complianceTooltipMap: ComplianceTooltipMap | undefined;
 
-      for (const result of results) {
-        if (!result.isCompliant) {
-          result.violations.forEach((v) => {
-            violations.push(
-              `[${result.framework.toUpperCase()} - ${v.severity.toUpperCase()}] ${v.message}`
-            );
-          });
-        }
-      }
-      complianceTooltipMap[serviceId] = { frameworks, violations };
+    try {
+      complianceTooltipMap = complianceProvider
+        ? await complianceProvider(adac)
+        : undefined;
+    } catch (compErr) {
+      log(
+        `Compliance provider error: ${compErr instanceof Error ? compErr.message : String(compErr)}`
+      );
+      complianceTooltipMap = undefined;
     }
 
     const optimizationTooltipMap: Record<
@@ -119,13 +164,14 @@ export async function generateDiagramSvg(
       complianceTooltipMap,
       optimizationTooltipMap,
       costData,
-      period
+      period,
+      iconResolver
     );
 
     const duration = Date.now() - start;
     log(`Generation complete in ${duration}ms`);
 
-    return { svg, logs, duration, optimizationResult };
+    return { svg, logs, warnings, duration, optimizationResult };
   } catch (e: unknown) {
     const error = e instanceof Error ? e : new Error(String(e));
     log(`Error: ${error.message}`);
@@ -138,21 +184,43 @@ export async function generateDiagramSvg(
 export async function generateDiagram(
   input: string,
   output: string,
-  layoutOverride?: 'elk' | 'dagre' | 'custom',
+  layoutOverride?: DiagramLayoutEngine,
   validate: boolean = false,
   costData?: Record<string, number>,
   period: CostPeriod = 'monthly',
-  skipOptimizer: boolean = false
+  skipOptimizer: boolean = false,
+  complianceProvider?: ComplianceTooltipProvider,
+  iconResolver?: IconResolver
 ): Promise<void> {
+  const fs = await getFs();
   const raw = await fs.readFile(input, 'utf8');
-  const { svg } = await generateDiagramSvg(
+  const { svg, warnings } = await generateDiagramSvg(
     raw,
     layoutOverride,
     validate,
     costData,
     period,
-    skipOptimizer
+    skipOptimizer,
+    complianceProvider,
+    iconResolver
   );
+  // surface generation warnings (unsupported engine, deprecated options, ...)
+  for (const message of warnings) console.warn(`Warning: ${message}`);
   await fs.outputFile(output, svg);
   console.log(`Diagram generated: ${output}`);
+}
+
+function normalizeLayoutEngine(value: unknown): DiagramLayoutEngine {
+  if (
+    value === 'elk' ||
+    value === 'custom' ||
+    value === 'orthogonal' ||
+    value === 'tsm'
+  ) {
+    return value;
+  }
+
+  throw new Error(
+    `Unsupported layout engine "${String(value)}". Expected elk, custom, orthogonal, or tsm.`
+  );
 }

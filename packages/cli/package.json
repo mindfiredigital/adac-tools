@@ -18,6 +18,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "chalk": "^5.6.2",
     "commander": "^14.0.3"
   },
   "devDependencies": {
@@ -28,7 +29,7 @@
     "fs-extra": "^11.3.3",
     "@types/fs-extra": "^11.0.4",
     "@types/node": "^25.2.3",
-    "vitest": "^4.0.18"
+    "vitest": "^4.1.12"
   },
   "repository": {
     "type": "git",

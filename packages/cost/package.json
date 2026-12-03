@@ -18,17 +18,22 @@
   "files": [
     "dist"
   ],
+  "bin": {
+    "adac-cost": "dist/cli.js"
+  },
   "scripts": {
     "build": "tsc",
     "test": "vitest run"
   },
   "dependencies": {
-    "js-yaml": "^4.1.1"
+    "@mindfiredigital/adac-validator": "workspace:*",
+    "js-yaml": "^4.1.1",
+    "commander": "^12.0.0"
   },
   "devDependencies": {
     "@aws-sdk/client-pricing": "^3.1031.0",
     "@types/js-yaml": "^4.0.9",
-    "vitest": "^4.0.18"
+    "vitest": "^4.1.12"
   },
   "publishConfig": {
     "access": "public",
