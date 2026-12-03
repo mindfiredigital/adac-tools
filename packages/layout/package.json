@@ -21,7 +21,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "vitest": "^4.0.18"
+    "vitest": "^4.1.12"
   },
   "dependencies": {
     "@mindfiredigital/adac-layout-core": "workspace:*",
