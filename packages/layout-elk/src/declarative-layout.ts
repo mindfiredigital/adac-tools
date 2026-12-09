@@ -3,6 +3,7 @@ import type {
   AdacCloud,
   AdacConfig,
   AdacConnection,
+  AdacContainerStyle,
   AdacElementLayout,
   AdacVisual,
 } from '@mindfiredigital/adac-validator';
@@ -57,6 +58,20 @@ export const DEFAULT_CONTAINER_BOX: Box = {
   bottom: 40,
   left: 40,
 };
+
+/** Compact container padding when `containerStyle === 'corner-icon'`. */
+export const COMPACT_CONTAINER_BOX: Box = {
+  top: 36,
+  right: 40,
+  bottom: 40,
+  left: 40,
+};
+
+export function defaultContainerBox(containerStyle?: AdacContainerStyle): Box {
+  return containerStyle === 'corner-icon'
+    ? COMPACT_CONTAINER_BOX
+    : DEFAULT_CONTAINER_BOX;
+}
 
 export interface DeclarativeLayoutContext {
   /** The root's edge list; edges that must not influence layering are removed from it. */
@@ -144,6 +159,16 @@ export function applyDeclarativeLayout(
     ...root.properties,
     background: ctx.global.background,
     labelMaxChars: ctx.global.labelMaxChars,
+    theme: ctx.global.theme,
+    containerStyle: ctx.global.containerStyle,
+    iconSize: ctx.global.iconSize,
+    equalContainerHeights: ctx.global.equalContainerHeights,
+    ...(ctx.global.palette !== undefined
+      ? { palette: ctx.global.palette }
+      : {}),
+    ...(ctx.global.labelSize !== undefined
+      ? { labelSize: ctx.global.labelSize }
+      : {}),
     // A global `align` also centres the top-level items on the cross axis
     // (e.g. an actor beside a large boundary box); the engine still chooses
     // their order and layers.
@@ -216,22 +241,78 @@ function visit(
   const own = visual?.layout;
   const resolved = inheritLayout(parent, own, global.unitSize);
 
+  const style = visual?.style;
+  const labelSize = style?.labelSize ?? global.labelSize;
+  const effectiveContainerStyle =
+    style?.containerStyle ?? global.containerStyle;
   node.properties = {
     ...node.properties,
-    background: visual?.style?.background ?? global.background,
-    labelMaxChars: visual?.style?.labelMaxChars ?? global.labelMaxChars,
+    background: style?.background ?? global.background,
+    labelMaxChars: style?.labelMaxChars ?? global.labelMaxChars,
+    ...(style?.fill !== undefined ? { fill: style.fill } : {}),
+    ...(style?.border !== undefined ? { border: style.border } : {}),
+    ...(style?.borderless !== undefined
+      ? { borderless: style.borderless }
+      : {}),
+    ...(style?.borderStyle !== undefined
+      ? { borderStyle: style.borderStyle }
+      : {}),
+    ...(style?.containerStyle !== undefined
+      ? { containerStyle: style.containerStyle }
+      : {}),
+    ...(style?.showIcon !== undefined ? { showIcon: style.showIcon } : {}),
+    ...(style?.textColor !== undefined ? { textColor: style.textColor } : {}),
+    ...(labelSize !== undefined ? { labelSize } : {}),
   };
+  const kids = node.children ?? [];
+  const ownPadding = resolvePadding(own?.padding, global.unitSize);
+  const resolvedPad = mergePadding(
+    defaultContainerBox(effectiveContainerStyle),
+    global.containerPadding,
+    ownPadding
+  );
+  let contentMinWidth: number | undefined;
+  if (global.theme !== 'dotted' && kids.length > 0) {
+    const label = node.labels?.[0]?.text || '';
+    const fontPx = labelSize ?? 12;
+    const headerPad = effectiveContainerStyle === 'corner-icon' ? 36 : 52;
+    contentMinWidth = Math.ceil(headerPad + label.length * fontPx * 0.54 + 20);
+    const padMinH =
+      resolvedPad.top +
+      resolvedPad.bottom +
+      Math.max(40, global.iconSize.height - 2);
+    const hasExplicitMin =
+      own?.size !== undefined || own?.minSize !== undefined;
+    node.properties = {
+      ...node.properties,
+      contentMinWidth,
+      ...(own?.size !== undefined ? { explicitSize: true } : {}),
+    };
+    if (!hasExplicitMin) {
+      node.width = contentMinWidth;
+      node.height = padMinH;
+      (node.layoutOptions ??= {})['elk.nodeSize.minimum'] =
+        `(${contentMinWidth}, ${padMinH})`;
+    } else if (
+      own?.size?.width === undefined &&
+      own?.minSize?.width === undefined
+    ) {
+      node.width = contentMinWidth;
+    } else if (
+      own?.size?.height === undefined &&
+      own?.minSize?.height === undefined
+    ) {
+      node.height = padMinH;
+    }
+  }
+
   applySizing(node, own, ctx);
 
-  const kids = node.children ?? [];
   if (kids.length === 0) return;
 
   const options = (node.layoutOptions ??= {});
-  const ownPadding = resolvePadding(own?.padding, global.unitSize);
   if (ownPadding || global.containerPadding) {
-    options['elk.padding'] = formatElkPadding(
-      mergePadding(DEFAULT_CONTAINER_BOX, global.containerPadding, ownPadding)
-    );
+    options['elk.padding'] = formatElkPadding(resolvedPad);
   }
   Object.assign(options, spacingOptions(resolved, axisOf(global.direction)));
   Object.assign(options, edgeOptions(global));
@@ -351,7 +432,10 @@ function orderAndArrange(
           align: resolved.align,
           justify: needsJustify(resolved) ? resolved.justify : undefined,
           padding: mergePadding(
-            DEFAULT_CONTAINER_BOX,
+            defaultContainerBox(
+              ctx.visualById.get(parent.id)?.style?.containerStyle ??
+                global.containerStyle
+            ),
             global.containerPadding,
             resolvePadding(own?.padding, global.unitSize)
           ),
@@ -406,8 +490,11 @@ function orderAndArrange(
   const itemsFollowFlow = mainAxis === flowAxis;
   // Siblings that share an ELK layer are stacked perpendicular to the flow.
   const stackAxis = flowAxis === 'horizontal' ? 'vertical' : 'horizontal';
+  const effectiveContainerStyle =
+    ctx.visualById.get(parent.id)?.style?.containerStyle ??
+    global.containerStyle;
   const padding = mergePadding(
-    DEFAULT_CONTAINER_BOX,
+    defaultContainerBox(effectiveContainerStyle),
     global.containerPadding,
     resolvePadding(own?.padding, global.unitSize)
   );
@@ -431,7 +518,12 @@ function orderAndArrange(
 
   if (lines.length === 1) {
     if (itemsFollowFlow) edges.push(...chain(lines[0], parent.id));
-    else parent.properties.stackAxis = stackAxis;
+    else {
+      parent.properties.stackAxis = stackAxis;
+      if (resolved.gap[stackAxis] !== undefined) {
+        parent.properties.stackGap = resolved.gap[stackAxis];
+      }
+    }
     return lines[0];
   }
 
@@ -441,7 +533,14 @@ function orderAndArrange(
     edges: itemsFollowFlow ? chain(line, `${parent.id}__line${i}`) : [],
     properties: {
       type: LAYOUT_LINE_TYPE,
-      ...(itemsFollowFlow ? {} : { stackAxis }),
+      ...(itemsFollowFlow
+        ? {}
+        : {
+            stackAxis,
+            ...(resolved.gap[stackAxis] !== undefined
+              ? { stackGap: resolved.gap[stackAxis] }
+              : {}),
+          }),
     },
     layoutOptions: {
       'elk.padding': formatElkPadding({ top: 0, right: 0, bottom: 0, left: 0 }),
@@ -450,8 +549,12 @@ function orderAndArrange(
   }));
   // Lines run along the axis perpendicular to the items. If that is the flow
   // axis, chain them; otherwise they share a layer and are stacked.
-  if (itemsFollowFlow) parent.properties.stackAxis = stackAxis;
-  else edges.push(...chain(groups, parent.id));
+  if (itemsFollowFlow) {
+    parent.properties.stackAxis = stackAxis;
+    if (resolved.gap[stackAxis] !== undefined) {
+      parent.properties.stackGap = resolved.gap[stackAxis];
+    }
+  } else edges.push(...chain(groups, parent.id));
   return groups;
 }
 
@@ -589,6 +692,9 @@ export function layoutConnection(
   if (sideHint.source) properties.sideHintSource = sideHint.source;
   if (sideHint.target) properties.sideHintTarget = sideHint.target;
   if (conn.bidirectional) properties.bidirectional = true;
+  if (conn.style !== undefined) properties.style = conn.style;
+  if (conn.color !== undefined) properties.color = conn.color;
+  if (conn.style === 'dashed') properties.dashed = true;
   // ELK routes a whole graph one way; the renderer realises a connection's
   // own routing (including `orthogonal` under a non-orthogonal default)
   if (conn.layout?.routing || (routing && routing !== 'orthogonal'))

@@ -436,7 +436,7 @@ describe('renderer: edge labels', () => {
 
     const labels = rects(
       svg,
-      /<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)" rx="2" fill="white" fill-opacity="0.85"\/>/g
+      /<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)" rx="2" fill="(?:white|#FFFFFF)" fill-opacity="0.85"\/>/g
     );
     const cards = rects(
       svg,
@@ -761,6 +761,7 @@ describe('renderer: legend placement (elk)', () => {
     id: 'root',
     width: 1000,
     height: 800,
+    properties: { theme: 'dotted' },
     children: [
       container('aws', 20, 20, 960, 760, [
         container('vpc', 20, 40, 920, 700, [
@@ -837,6 +838,7 @@ describe('renderer: legend placement (elk)', () => {
     // against a legend that needs 200px
     const svg = await renderSvg({
       id: 'root',
+      properties: { theme: 'dotted' },
       layoutOptions: { 'elk.algorithm': 'layered', 'elk.direction': 'DOWN' },
       children: [leaf('a'), leaf('b')],
       edges: [
