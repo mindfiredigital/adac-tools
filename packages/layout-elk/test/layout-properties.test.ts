@@ -567,6 +567,20 @@ describe('layout-properties', () => {
         width: 60,
         height: 60,
       });
+      expect(resolveIconSize({ width: 60 })).toEqual({
+        width: 60,
+        height: 60,
+      });
+      expect(resolveIconSize(8)).toEqual({ width: 16, height: 16 });
+      expect(resolveIconSize(512)).toEqual({ width: 256, height: 256 });
+      expect(resolveIconSize({ width: 4, height: 400 })).toEqual({
+        width: 16,
+        height: 256,
+      });
+      expect(resolveIconSize({ width: 300, height: 10 })).toEqual({
+        width: 256,
+        height: 16,
+      });
 
       const defaultGeom = computeLeafBoxGeometry({ width: 42, height: 42 }, 12);
       expect(defaultGeom).toEqual({

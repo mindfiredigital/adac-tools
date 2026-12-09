@@ -242,6 +242,103 @@ layoutOptions:
     expect(svg).toContain('theme-clean theme-corner-icon');
     expect(svg).not.toMatch(/class="[^"]*title-pill/);
     expect(svg).not.toContain('class="legend-box"');
+
+    // Verify no rendered edge path crosses any corner-header text anchor band
+    const headerMatches = [
+      ...svg.matchAll(
+        /<text[^>]*x="([0-9.]+)"[^>]*y="([0-9.]+)"[^>]*class="[^"]*container-label[^"]*"[^>]*>([^<]+)<\/text>/g
+      ),
+    ];
+    expect(headerMatches.length).toBeGreaterThan(0);
+    const pathMatches = [...svg.matchAll(/<path[^>]*d="M([^"]+)"/g)];
+    for (const hm of headerMatches) {
+      const hx = Number(hm[1]);
+      const hy = Number(hm[2]);
+      const hw = hm[3].length * 7;
+      for (const pm of pathMatches) {
+        const coords = [...pm[1].matchAll(/([0-9.]+),([0-9.]+)/g)].map((m) => ({
+          x: Number(m[1]),
+          y: Number(m[2]),
+        }));
+        for (let i = 0; i < coords.length - 1; i++) {
+          const a = coords[i];
+          const b = coords[i + 1];
+          const x0 = Math.min(a.x, b.x);
+          const x1 = Math.max(a.x, b.x);
+          const y0 = Math.min(a.y, b.y);
+          const y1 = Math.max(a.y, b.y);
+          const crossesHeader =
+            x1 > hx && x0 < hx + hw && y1 > hy - 8 && y0 < hy + 8;
+          expect(crossesHeader).toBe(false);
+        }
+      }
+    }
+  });
+
+  it('applies labelSize to dotted-theme edge labels, per-container corner-icon class, and escapes style attributes', async () => {
+    const svg = await renderSvg(
+      {
+        id: 'root',
+        width: 400,
+        height: 240,
+        properties: {
+          theme: 'dotted',
+          labelSize: 24,
+          palette: {
+            edge: 'red" onpointerover="alert(1)',
+          },
+          cssClass: 'aws-root',
+        },
+        children: [
+          {
+            id: 'vpc',
+            x: 20,
+            y: 20,
+            width: 320,
+            height: 180,
+            labels: [{ text: 'Mixed VPC' }],
+            properties: {
+              type: 'container',
+              cssClass: 'aws-vpc',
+              containerStyle: 'corner-icon',
+            },
+            children: [
+              {
+                id: 'a',
+                x: 20,
+                y: 50,
+                width: 60,
+                height: 90,
+                labels: [{ text: 'A' }],
+                properties: { type: 'service', cssClass: 'aws-service' },
+              },
+            ],
+          },
+        ],
+        edges: [
+          {
+            id: 'e1',
+            sources: ['a'],
+            targets: ['a'],
+            properties: { color: 'blue" onclick="alert(2)' },
+            sections: [
+              {
+                id: 's1',
+                startPoint: { x: 40, y: 70 },
+                endPoint: { x: 80, y: 70 },
+              },
+            ],
+          },
+        ],
+      },
+      'orthogonal'
+    );
+
+    expect(svg).toContain('svg.theme-has-label-size .edge-label');
+    expect(svg).toContain('corner-icon-label');
+    expect(svg).not.toContain('onpointerover="alert(1)"');
+    expect(svg).not.toContain('onclick="alert(2)"');
+    expect(svg).toContain('&quot;');
   });
 
   it('renders clean theme directly via renderSvg', async () => {

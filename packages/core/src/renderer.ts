@@ -468,9 +468,10 @@ const CSS_STYLES = `
     font-size: var(--edge-label-size, 11px);
   }
 
-  svg.theme-corner-icon .aws-container-label,
-  svg.theme-corner-icon .gcp-container-label,
-  svg.theme-corner-icon .azure-container-label {
+  svg.theme-corner-icon .aws-container-label:not(.pill-label),
+  svg.theme-corner-icon .gcp-container-label:not(.pill-label),
+  svg.theme-corner-icon .azure-container-label:not(.pill-label),
+  .corner-icon-label {
     text-transform: none;
     letter-spacing: 0.01em;
     font-weight:    600;
@@ -487,6 +488,10 @@ const CSS_STYLES = `
   svg.theme-has-label-size .gcp-container-label,
   svg.theme-has-label-size .azure-container-label {
     font-size: var(--container-label-size);
+  }
+
+  svg.theme-has-label-size .edge-label {
+    font-size: var(--edge-label-size);
   }
 `;
 
@@ -2911,8 +2916,8 @@ export async function renderSvg(
         }
         return {
           ...node,
-          width: node.width || 96,
-          height: node.height || 116,
+          width: node.width || Math.round(iconW + 54),
+          height: node.height || Math.round(10 + iconH + 64),
           children: [],
           edges: [],
         };
@@ -4583,7 +4588,7 @@ export async function renderSvg(
     if (e.properties?.dashed || e.properties?.style === 'dashed') {
       styles.push('stroke-dasharray: 6 4;');
     }
-    return styles.length ? ` style="${styles.join(' ')}"` : '';
+    return styles.length ? ` style="${escapeXml(styles.join(' '))}"` : '';
   };
 
   // Text that edge labels must not cover: every leaf node (icon + caption)
@@ -5110,7 +5115,7 @@ export async function renderSvg(
         }
       }
       const containerStyleAttr = containerStyles.length
-        ? ` style="${containerStyles.join(' ')}"`
+        ? ` style="${escapeXml(containerStyles.join(' '))}"`
         : '';
 
       // 1. Container background + border
@@ -5139,7 +5144,7 @@ export async function renderSvg(
         titleTextStyles.push(`font-size: ${props.labelSize}px;`);
       }
       const titleTextStyleAttr = titleTextStyles.length
-        ? ` style="${titleTextStyles.join(' ')}"`
+        ? ` style="${escapeXml(titleTextStyles.join(' '))}"`
         : '';
 
       if (nodeCornerIcon) {
@@ -5181,9 +5186,12 @@ export async function renderSvg(
           label.length > maxChars + 2
             ? label.substring(0, maxChars).trim() + '…'
             : label;
+        const cornerLabelCls = !isCornerIcon
+          ? `${labelCls} corner-icon-label`
+          : labelCls;
         output += `<text
           x="${titleX}" y="${titleY}"
-          class="${labelCls}"${titleTextStyleAttr}
+          class="${cornerLabelCls}"${titleTextStyleAttr}
           text-anchor="start"
           dominant-baseline="middle">${escapeXml(cornerLabel)}</text>`;
       } else {
@@ -5201,9 +5209,10 @@ export async function renderSvg(
           rx="${pillR}" ry="${pillR}"
           class="${rectClass} title-pill"${containerStyleAttr}/>`;
 
+        const pillLabelCls = isCornerIcon ? `${labelCls} pill-label` : labelCls;
         output += `<text
           x="${containerX + 16 + actualLabelW / 2}" y="${containerY - pillR + pillH / 2}"
-          class="${labelCls}"${titleTextStyleAttr}
+          class="${pillLabelCls}"${titleTextStyleAttr}
           text-anchor="middle"
           dominant-baseline="middle">${escapeXml(displayLabel)}</text>`;
 
@@ -5291,7 +5300,7 @@ export async function renderSvg(
         leafStyles.push(`stroke: ${props.border}; stroke-width: 1px;`);
       }
       const leafStyleAttr = leafStyles.length
-        ? ` style="${leafStyles.join(' ')}"`
+        ? ` style="${escapeXml(leafStyles.join(' '))}"`
         : '';
 
       output += `<rect x="${absX}" y="${absY}"
@@ -5423,7 +5432,7 @@ export async function renderSvg(
         leafTextStyles.push(`font-size: ${props.labelSize}px;`);
       }
       const leafTextStyleAttr = leafTextStyles.length
-        ? ` style="${leafTextStyles.join(' ')}"`
+        ? ` style="${escapeXml(leafTextStyles.join(' '))}"`
         : '';
 
       let captionSvg = `<text 
@@ -5897,7 +5906,7 @@ export async function renderSvg(
         `--label-size: ${labelSize}px; --container-label-size: ${labelSize}px; --edge-label-size: ${Math.max(9, labelSize - 1)}px;`
       );
     }
-    svgStyleAttr = `style="width: 100%; height: auto; max-width: 100%; background-color: ${escapeXml(canvasBg)}; ${cssVars.join(' ')}"`;
+    svgStyleAttr = `style="width: 100%; height: auto; max-width: 100%; background-color: ${escapeXml(canvasBg)}; ${escapeXml(cssVars.join(' '))}"`;
   }
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="no"?>

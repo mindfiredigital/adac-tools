@@ -86,6 +86,10 @@ export interface ElkNode {
     equalContainerHeights?: boolean;
     /** Declared gap (in px) along stackAxis for stacked siblings restored by post-layout. */
     stackGap?: number;
+    /** Declared horizontal gap (in px) for this container or root; compaction preserves at least this gap. */
+    declaredGapX?: number;
+    /** Effective flow axis ('horizontal' | 'vertical') for root container equalization. */
+    mainAxis?: 'horizontal' | 'vertical';
     /** Diagram title (`adac.metadata?.name`), set on root node. */
     diagramTitle?: string;
     /** Per-element `visual.style.fill` override. */

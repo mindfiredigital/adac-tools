@@ -1541,9 +1541,14 @@ describe('global stacking gap and obstacle-free orthogonal routing', () => {
     };
 
     applyLayoutPostProcessing(root);
+    const mon = root.children!.find((c) => c.id === 'mon')!;
+    const mx0 = mon.x ?? 0;
+    const my0 = mon.y ?? 0;
+    const mx1 = mx0 + (mon.width ?? 0);
+    const my1 = my0 + (mon.height ?? 0);
     const s = root.edges![0].sections![0];
     const pts = [s.startPoint, ...(s.bendPoints ?? []), s.endPoint];
-    // Every inner segment must stay completely outside mon (x=220..420, y=100..240)
+    // Every inner segment must stay completely outside mon's final bounds
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i];
       const b = pts[i + 1];
@@ -1551,7 +1556,7 @@ describe('global stacking gap and obstacle-free orthogonal routing', () => {
       const x1 = Math.max(a.x, b.x);
       const y0 = Math.min(a.y, b.y);
       const y1 = Math.max(a.y, b.y);
-      const hitsMon = x1 > 220 && x0 < 420 && y1 > 100 && y0 < 240;
+      const hitsMon = x1 > mx0 && x0 < mx1 && y1 > my0 && y0 < my1;
       expect(hitsMon).toBe(false);
     }
   });
@@ -1750,6 +1755,30 @@ describe('global stacking gap and obstacle-free orthogonal routing', () => {
     const pts = [s.startPoint, ...(s.bendPoints ?? []), s.endPoint];
     // Stays horizontally aligned around y ~ 451 across pub-subnet's empty lower wash,
     // instead of plunging below pub-subnet's bottom at y = 520.
+    const pub = root.children!.find((c) => c.id === 'pub-subnet')!;
+    const px0 = pub.x ?? 0;
+    const px1 = px0 + (pub.width ?? 0);
+    const py0 = pub.y ?? 0;
+    const lb = pub.children![0];
+    const lx0 = px0 + (lb.x ?? 0);
+    const lx1 = lx0 + (lb.width ?? 0);
+    const ly0 = py0 + (lb.y ?? 0);
+    const ly1 = ly0 + (lb.height ?? 0);
+    let crossesWash = false;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const x0 = Math.min(a.x, b.x);
+      const x1 = Math.max(a.x, b.x);
+      const y0 = Math.min(a.y, b.y);
+      const y1 = Math.max(a.y, b.y);
+      expect(x1 > lx0 && x0 < lx1 && y1 > ly0 && y0 < ly1).toBe(false);
+      expect(x1 > px0 && x0 < px1 && y1 > py0 && y0 < py0 + 30).toBe(false);
+      if (x0 <= px0 && x1 >= px1 && y0 >= ly1 && y1 < py0 + (pub.height ?? 0)) {
+        crossesWash = true;
+      }
+    }
+    expect(crossesWash).toBe(true);
     for (const p of pts) {
       expect(p.y).toBeLessThan(500);
     }

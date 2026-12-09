@@ -368,7 +368,6 @@ export async function buildElkGraph(
   const iconSize = globalLayout.iconSize;
   const leafGeom = computeLeafBoxGeometry(iconSize, globalLayout.labelSize);
   const LEAF_WIDTH_DYNAMIC = leafGeom.width;
-  const LEAF_HEIGHT_DYNAMIC = leafGeom.height;
   const IMPLICIT_HEIGHT_DYNAMIC = leafGeom.implicitHeight;
   const iconScaleX = Math.max(1, iconSize.width / DEFAULT_ICON_SIZE);
   const iconScaleY = Math.max(1, iconSize.height / DEFAULT_ICON_SIZE);
@@ -604,8 +603,8 @@ export async function buildElkGraph(
       return await getIconPath('Compute');
 
     // Generic type fallback mapping
-    const visualIcon = (app as { visual?: { icon?: string } }).visual?.icon;
-    if (visualIcon) {
+    const visualIcon = (app as { visual?: { icon?: unknown } }).visual?.icon;
+    if (typeof visualIcon === 'string' && visualIcon.trim() !== '') {
       const explicitIcon = await getIconPath(visualIcon);
       if (explicitIcon) return explicitIcon;
     }
@@ -696,7 +695,12 @@ export async function buildElkGraph(
     const labelText = app.name || app.id;
     let dynamicW = calcNodeWidth(labelText, app.contents ?? []);
 
-    let dynamicH = Math.max(100, LEAF_HEIGHT_DYNAMIC + 10);
+    const appLabelSize = app.visual?.style?.labelSize;
+    const appGeom =
+      appLabelSize !== undefined
+        ? computeLeafBoxGeometry(iconSize, appLabelSize)
+        : leafGeom;
+    let dynamicH = Math.max(100, appGeom.height + 10);
     if (app.contents?.length) {
       dynamicH += app.contents.length * 35 + 25;
       dynamicW += 20;
@@ -704,8 +708,8 @@ export async function buildElkGraph(
 
     // an app that lists contents needs its full card
     const iconBox = declarativeStyle && !app.contents?.length;
-    const nodeW = iconBox ? LEAF_WIDTH_DYNAMIC : dynamicW;
-    const nodeH = iconBox ? LEAF_HEIGHT_DYNAMIC : dynamicH;
+    const nodeW = iconBox ? appGeom.width : dynamicW;
+    const nodeH = iconBox ? appGeom.height : dynamicH;
 
     const node: ElkNode = {
       id: app.id,
@@ -865,8 +869,13 @@ export async function buildElkGraph(
       const isPublicSubnet =
         typeKey === 'subnet' &&
         (cfg.public_access === true || cfg.public === true);
+      const serviceVisualIcon =
+        typeof service.visual?.icon === 'string' &&
+        service.visual.icon.trim() !== ''
+          ? service.visual.icon
+          : undefined;
       const serviceIconKey =
-        service.visual?.icon ||
+        serviceVisualIcon ||
         (typeKey === 'subnet' && !isAzureProvider && !gcpCloud
           ? isPublicSubnet
             ? 'Public subnet'
@@ -930,12 +939,21 @@ export async function buildElkGraph(
         ].includes(typeKey);
 
       const svcLabel = service.name || service.id;
-      const dynamicW = isContainer ? width : leafWidth(svcLabel);
+      const svcLabelSize = service.visual?.style?.labelSize;
+      const svcGeom =
+        svcLabelSize !== undefined
+          ? computeLeafBoxGeometry(iconSize, svcLabelSize)
+          : leafGeom;
+      const dynamicW = isContainer
+        ? width
+        : declarativeStyle
+          ? svcGeom.width
+          : calcNodeWidth(svcLabel);
       const dynamicH = isContainer
         ? height
         : declarativeStyle
-          ? LEAF_HEIGHT_DYNAMIC
-          : Math.max(100, LEAF_HEIGHT_DYNAMIC + 10);
+          ? svcGeom.height
+          : Math.max(100, svcGeom.height + 10);
 
       const node: ElkNode = {
         id: service.id,
@@ -1240,7 +1258,7 @@ export async function buildElkGraph(
           return;
         }
 
-        if (adac.layoutOptions?.theme !== 'dotted') {
+        if (declarativeStyle && adac.layoutOptions?.theme !== 'dotted') {
           if (!rootChildren.includes(orphan)) rootChildren.push(orphan);
           placedNodeIds.add(service.id);
           return;

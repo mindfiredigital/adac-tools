@@ -163,6 +163,10 @@ export function applyDeclarativeLayout(
     containerStyle: ctx.global.containerStyle,
     iconSize: ctx.global.iconSize,
     equalContainerHeights: ctx.global.equalContainerHeights,
+    mainAxis: axisOf(ctx.global.direction),
+    ...(ctx.global.gap?.horizontal !== undefined
+      ? { declaredGapX: ctx.global.gap.horizontal }
+      : {}),
     ...(ctx.global.palette !== undefined
       ? { palette: ctx.global.palette }
       : {}),
@@ -268,7 +272,7 @@ function visit(
   const ownPadding = resolvePadding(own?.padding, global.unitSize);
   const resolvedPad = mergePadding(
     defaultContainerBox(effectiveContainerStyle),
-    global.containerPadding,
+    style?.containerStyle !== undefined ? undefined : global.containerPadding,
     ownPadding
   );
   let contentMinWidth: number | undefined;
@@ -311,8 +315,18 @@ function visit(
   if (kids.length === 0) return;
 
   const options = (node.layoutOptions ??= {});
-  if (ownPadding || global.containerPadding) {
+  if (
+    ownPadding ||
+    global.containerPadding ||
+    style?.containerStyle !== undefined
+  ) {
     options['elk.padding'] = formatElkPadding(resolvedPad);
+  }
+  if (resolved.gap.horizontal !== undefined) {
+    node.properties = {
+      ...node.properties,
+      declaredGapX: resolved.gap.horizontal,
+    };
   }
   Object.assign(options, spacingOptions(resolved, axisOf(global.direction)));
   Object.assign(options, edgeOptions(global));

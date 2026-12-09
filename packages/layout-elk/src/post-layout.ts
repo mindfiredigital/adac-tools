@@ -357,7 +357,16 @@ function alignRootContainers(root: ElkNode): boolean {
       ? ICON_BAND_TOP + Math.min(iconBandH, (n.height ?? 0) - ICON_BAND_TOP) / 2
       : (n.height ?? 0) / 2);
 
-  const dysByContainer = new Map<string, number[]>();
+  const dyBoundsByContainer = new Map<string, { min: number; max: number }>();
+  const recordDy = (id: string, dy: number) => {
+    const cur = dyBoundsByContainer.get(id);
+    if (cur) {
+      if (dy < cur.min) cur.min = dy;
+      if (dy > cur.max) cur.max = dy;
+    } else {
+      dyBoundsByContainer.set(id, { min: dy, max: dy });
+    }
+  };
   walk(root, (n) => {
     (n.edges ?? []).forEach((edge: ElkEdge) => {
       if (isLayoutOnlyEdge(edge)) return;
@@ -379,16 +388,10 @@ function alignRootContainers(root: ElkNode): boolean {
       const tgtIsContainer = (tgtTop.children?.length ?? 0) > 0;
       if (srcIsContainer && tgtIsContainer && tgtH > srcH + 10) {
         const dy = attachAbsY(tgtNode, tgtPos) - attachAbsY(srcNode, srcPos);
-        dysByContainer.set(srcTop.id, [
-          ...(dysByContainer.get(srcTop.id) ?? []),
-          dy,
-        ]);
+        recordDy(srcTop.id, dy);
       } else if (tgtIsContainer && srcIsContainer && srcH > tgtH + 10) {
         const dy = attachAbsY(srcNode, srcPos) - attachAbsY(tgtNode, tgtPos);
-        dysByContainer.set(tgtTop.id, [
-          ...(dysByContainer.get(tgtTop.id) ?? []),
-          dy,
-        ]);
+        recordDy(tgtTop.id, dy);
       }
     });
   });
@@ -396,10 +399,9 @@ function alignRootContainers(root: ElkNode): boolean {
   const pad = innerPadding(root, true);
   let moved = false;
   for (const c of kids) {
-    const dys = dysByContainer.get(c.id);
-    if (!dys || dys.length === 0) continue;
-    const minDy = Math.min(...dys);
-    const maxDy = Math.max(...dys);
+    const bounds = dyBoundsByContainer.get(c.id);
+    if (!bounds) continue;
+    const { min: minDy, max: maxDy } = bounds;
     if (maxDy - minDy > 32) continue;
     const dy = (minDy + maxDy) / 2;
     if (Math.abs(dy) < 0.75) continue;
@@ -1609,6 +1611,49 @@ interface VisualObstacle {
 }
 
 /**
+ * Shared header obstacle bounds for a container's corner-icon strip or
+ * overlapping title pill so routing and parallel-run separation agree.
+ */
+function containerHeaderBounds(
+  n: ElkNode,
+  p: Pt,
+  w: number,
+  root: ElkNode
+): AbsBox | undefined {
+  const labelTxt = (n.labels?.[0]?.text ?? '').trim();
+  if (!labelTxt) return undefined;
+  const isDefaultTheme = root.properties?.theme !== 'dotted';
+  const defaultLabelPx =
+    root.properties?.labelSize ?? (isDefaultTheme ? 12 : 10);
+  const labelPx = n.properties?.labelSize ?? defaultLabelPx;
+  const effStyle =
+    n.properties?.containerStyle ??
+    root.properties?.containerStyle ??
+    (isDefaultTheme ? 'corner-icon' : 'pill');
+  if (effStyle === 'corner-icon') {
+    const hasIcon =
+      n.properties?.showIcon !== false && Boolean(n.properties?.iconPath);
+    const hdrW = Math.min(
+      Math.max(40, w - 4),
+      (hasIcon ? 34 : 16) + labelTxt.length * labelPx * 0.58 + 12
+    );
+    return {
+      x: p.x + 2,
+      y: p.y + 2,
+      w: hdrW,
+      h: Math.max(26, labelPx + 14),
+    };
+  }
+  const pillW = Math.min(Math.max(40, w - 32), labelTxt.length * 7.5 + 40);
+  return {
+    x: p.x + 16,
+    y: p.y - 14,
+    w: pillW,
+    h: 28,
+  };
+}
+
+/**
  * Global post-layout pass: verifies every edge section against leaf icons,
  * rendered leaf captions, container headers, and unrelated containers. Any
  * route that collides with an obstacle is re-routed along clear orthogonal
@@ -1729,43 +1774,14 @@ function routeClearOfObstacles(root: ElkNode): void {
             h,
           });
         }
-        if (labelTxt.length > 0) {
-          const effStyle =
-            n.properties?.containerStyle ??
-            root.properties?.containerStyle ??
-            (isDefaultTheme ? 'corner-icon' : 'pill');
-          if (effStyle === 'corner-icon') {
-            const hasIcon =
-              n.properties?.showIcon !== false &&
-              Boolean(n.properties?.iconPath);
-            const hdrW = Math.min(
-              Math.max(40, w - 4),
-              (hasIcon ? 34 : 16) + labelTxt.length * labelPx * 0.58 + 12
-            );
-            obstacles.push({
-              id: `${id}:header`,
-              ownerId: id,
-              kind: 'header',
-              x: p.x + 2,
-              y: p.y + 2,
-              w: hdrW,
-              h: Math.max(26, labelPx + 14),
-            });
-          } else {
-            const pillW = Math.min(
-              Math.max(40, w - 32),
-              labelTxt.length * 7.5 + 40
-            );
-            obstacles.push({
-              id: `${id}:header`,
-              ownerId: id,
-              kind: 'header',
-              x: p.x + 16,
-              y: p.y - 14,
-              w: pillW,
-              h: 28,
-            });
-          }
+        const headerBox = containerHeaderBounds(n, p, w, root);
+        if (headerBox) {
+          obstacles.push({
+            id: `${id}:header`,
+            ownerId: id,
+            kind: 'header',
+            ...headerBox,
+          });
         }
       }
     }
@@ -2529,18 +2545,20 @@ function equalizeSiblingContainerCrossSizes(root: ElkNode): boolean {
   const visit = (node: ElkNode) => {
     node.children?.forEach(visit);
     const arrangement = node.properties?.arrangement;
+    const mainAxis =
+      arrangement?.mainAxis ??
+      node.properties?.mainAxis ??
+      (node.layoutOptions?.['elk.direction'] === 'DOWN' ||
+      node.layoutOptions?.['elk.direction'] === 'UP'
+        ? 'vertical'
+        : 'horizontal');
     const kids = (node.children ?? []).filter(
       (k) =>
         k.properties?.type !== LAYOUT_LINE_TYPE &&
         (k.children?.length ?? 0) > 0 &&
         !k.properties?.explicitSize
     );
-    if (
-      !arrangement ||
-      arrangement.mainAxis !== 'horizontal' ||
-      kids.length < 2
-    )
-      return;
+    if (mainAxis !== 'horizontal' || kids.length < 2) return;
 
     // Group containers that share the same horizontal band (overlapping Y)
     const rows: ElkNode[][] = [];
@@ -2579,7 +2597,8 @@ function equalizeSiblingContainerCrossSizes(root: ElkNode): boolean {
       const maxRowBottom = Math.max(
         ...row.map((c) => (c.y ?? 0) + (c.height ?? 0))
       );
-      const minNeededParentH = maxRowBottom + arrangement.padding.bottom;
+      const minNeededParentH =
+        maxRowBottom + (arrangement?.padding.bottom ?? 0);
       if (node.height !== undefined && minNeededParentH > node.height + 0.5) {
         node.height = minNeededParentH;
         changed = true;
@@ -2723,6 +2742,10 @@ function compactHorizontalSpacing(root: ElkNode): boolean {
         (root.properties?.iconSize?.width ?? 42) / 42
       );
       let minGap = Math.round((hasContainer ? 38 : 40) * iconScaleX);
+      const declaredGapX = container.properties?.declaredGapX;
+      if (declaredGapX !== undefined) {
+        minGap = Math.max(minGap, declaredGapX);
+      }
 
       const crossing = edges.filter(
         (e) =>
@@ -2770,9 +2793,10 @@ function compactHorizontalSpacing(root: ElkNode): boolean {
       const factor = iter === 4 ? 1 : 0.5;
       let iterMoved = false;
 
+      const origMaxRight = cols.map((c) => c.maxRight);
       let cumShift = 0;
       for (let i = 1; i < cols.length; i++) {
-        const curGap = cols[i].minX - cols[i - 1].maxRight;
+        const curGap = cols[i].minX - origMaxRight[i - 1];
         const target =
           aspect <= targetAspect
             ? Math.max(minGaps[i - 1], 56)
@@ -3035,7 +3059,15 @@ function separateParallelRuns(root: ElkNode): void {
   nodes.forEach((n, id) => {
     const p = abs.get(id);
     if (!p || n === root || n.properties?.type === LAYOUT_LINE_TYPE) return;
-    boxes.push({ id, ...p, w: n.width ?? 0, h: n.height ?? 0 });
+    const w = n.width ?? 0;
+    const h = n.height ?? 0;
+    boxes.push({ id, ...p, w, h });
+    if ((n.children?.length ?? 0) > 0 && n.properties?.borderless !== true) {
+      const headerBox = containerHeaderBounds(n, p, w, root);
+      if (headerBox) {
+        boxes.push({ id, ...headerBox });
+      }
+    }
   });
 
   const routes: Route[] = [];
