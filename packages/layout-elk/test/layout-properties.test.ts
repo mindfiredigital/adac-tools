@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { validateAdacConfig } from '@mindfiredigital/adac-validator';
 import {
+  computeLeafBoxGeometry,
+  DEFAULT_ICON_SIZE,
   DEFAULT_UNIT_SIZE,
   LAYOUT_DEFAULT_PROFILES,
   chunkIntoLines,
@@ -14,6 +16,7 @@ import {
   partitionByPosition,
   positionComponents,
   resolveGap,
+  resolveIconSize,
   resolvePadding,
   resolveSize,
   resolveUnit,
@@ -163,9 +166,9 @@ describe('layout-properties', () => {
         LAYOUT_DEFAULT_PROFILES.v1
       );
       // 0.3 logical units at 40px per unit, not at the default 100; the top
-      // (0.6 × 40 = 24px) is raised to the 60px title band
+      // (0.6 × 40 = 24px) uses the 36px compact top strip under default theme
       expect(o.containerPadding).toEqual({
-        top: 60,
+        top: 36,
         right: 12,
         bottom: 12,
         left: 12,
@@ -480,6 +483,115 @@ describe('layout-properties', () => {
       expect(sideToElk('bottom')).toBe('SOUTH');
       expect(sideToElk('auto')).toBeUndefined();
       expect(sideToElk(undefined)).toBeUndefined();
+    });
+  });
+
+  describe('theme, palette, containerStyle, labelSize', () => {
+    it('defaults to default theme, corner-icon containerStyle, 12px labelSize, and default palette', () => {
+      const o = normalizeLayoutOptions(undefined);
+      expect(o.theme).toBe('default');
+      expect(o.containerStyle).toBe('corner-icon');
+      expect(o.labelSize).toBe(12);
+      expect(o.equalContainerHeights).toBe(true);
+      expect(o.palette).toEqual({
+        canvas: '#FFFFFF',
+        edge: '#232F3E',
+        text: '#232F3E',
+      });
+    });
+
+    it('resolves dotted theme to pill containerStyle, unset labelSize/palette, and unequal container heights', () => {
+      const dotted = normalizeLayoutOptions({ theme: 'dotted' });
+      expect(dotted.theme).toBe('dotted');
+      expect(dotted.containerStyle).toBe('pill');
+      expect(dotted.labelSize).toBeUndefined();
+      expect(dotted.equalContainerHeights).toBe(false);
+      expect(dotted.palette).toBeUndefined();
+    });
+
+    it('lets palette/containerStyle/labelSize override default theme', () => {
+      const overridden = normalizeLayoutOptions({
+        theme: 'default',
+        containerStyle: 'pill',
+        labelSize: 14,
+        palette: {
+          canvas: '#FAFAFA',
+          container: { vpc: { border: '#8C4FFF' } },
+        },
+      });
+      expect(overridden.containerStyle).toBe('pill');
+      expect(overridden.labelSize).toBe(14);
+      expect(overridden.palette).toEqual({
+        canvas: '#FAFAFA',
+        edge: '#232F3E',
+        text: '#232F3E',
+        container: { vpc: { border: '#8C4FFF' } },
+      });
+    });
+
+    it('uses 36px compact top padding for defaulted containerPadding under corner-icon', () => {
+      const v1 = {
+        containerPadding: { top: 0.6, right: 0.3, bottom: 0.3, left: 0.3 },
+      };
+      const corner = normalizeLayoutOptions(
+        { theme: 'default' },
+        undefined,
+        v1
+      );
+      expect(corner.containerPadding).toEqual({
+        top: 36,
+        right: 30,
+        bottom: 30,
+        left: 30,
+      });
+
+      const explicit = normalizeLayoutOptions(
+        { theme: 'default', containerPadding: { top: 0.8, left: 0.2 } },
+        undefined,
+        v1
+      );
+      expect(explicit.containerPadding).toEqual({ top: 80, left: 20 });
+    });
+
+    it('resolves iconSize (default, scalar, and { width, height }) and derives scaled leaf box dimensions', () => {
+      expect(resolveIconSize(undefined)).toEqual({
+        width: DEFAULT_ICON_SIZE,
+        height: DEFAULT_ICON_SIZE,
+      });
+      expect(resolveIconSize(64)).toEqual({ width: 64, height: 64 });
+      expect(resolveIconSize({ width: 72, height: 56 })).toEqual({
+        width: 72,
+        height: 56,
+      });
+      expect(resolveIconSize({ height: 60 })).toEqual({
+        width: 60,
+        height: 60,
+      });
+      expect(resolveIconSize({ width: 60 })).toEqual({
+        width: 60,
+        height: 60,
+      });
+      expect(resolveIconSize(8)).toEqual({ width: 16, height: 16 });
+      expect(resolveIconSize(512)).toEqual({ width: 256, height: 256 });
+      expect(resolveIconSize({ width: 4, height: 400 })).toEqual({
+        width: 16,
+        height: 256,
+      });
+      expect(resolveIconSize({ width: 300, height: 10 })).toEqual({
+        width: 256,
+        height: 16,
+      });
+
+      const defaultGeom = computeLeafBoxGeometry({ width: 42, height: 42 }, 12);
+      expect(defaultGeom).toEqual({
+        width: 52,
+        height: 90,
+        implicitHeight: 80,
+      });
+
+      const scaledGeom = computeLeafBoxGeometry({ width: 64, height: 72 }, 16);
+      expect(scaledGeom.width).toBe(74);
+      expect(scaledGeom.height).toBeGreaterThan(defaultGeom.height);
     });
   });
 });

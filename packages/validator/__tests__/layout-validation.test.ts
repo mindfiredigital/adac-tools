@@ -318,6 +318,99 @@ describe('layout schema validation', () => {
       expect(result.warnings).toBeUndefined();
     });
   });
+
+  describe('theme, palette, containerStyle, labelSize, and element/connection styles', () => {
+    it('accepts Issue #105 theme, palette, containerStyle, and labelSize in layoutOptions', () => {
+      const result = validateAdacConfig(
+        withOptions({
+          theme: 'default',
+          palette: {
+            canvas: '#FFFFFF',
+            edge: '#232F3E',
+            text: '#232F3E',
+            container: {
+              vpc: { border: '#8C4FFF' },
+              'subnet-public': { fill: '#E9F3E6' },
+              'subnet-private': { fill: '#E6F6F7', border: 'none' },
+            },
+          },
+          containerStyle: 'corner-icon',
+          labelSize: 12,
+        })
+      );
+      expect(result.errors).toBeUndefined();
+      expect(result.valid).toBe(true);
+    });
+
+    it('rejects invalid theme, containerStyle, out-of-range labelSize, and unknown palette keys', () => {
+      expect(validateAdacConfig(withOptions({ theme: 'dotted' })).valid).toBe(
+        true
+      );
+      expect(validateAdacConfig(withOptions({ theme: 'clean' })).valid).toBe(
+        false
+      );
+      expect(validateAdacConfig(withOptions({ theme: 'dark' })).valid).toBe(
+        false
+      );
+      expect(
+        validateAdacConfig(withOptions({ containerStyle: 'banner' })).valid
+      ).toBe(false);
+      expect(validateAdacConfig(withOptions({ labelSize: 6 })).valid).toBe(
+        false
+      );
+      expect(validateAdacConfig(withOptions({ labelSize: 40 })).valid).toBe(
+        false
+      );
+      expect(
+        validateAdacConfig(withOptions({ palette: { unknown: '#000' } })).valid
+      ).toBe(false);
+      expect(
+        validateAdacConfig(
+          withOptions({ palette: { container: { vpc: { shadow: 'none' } } } })
+        ).valid
+      ).toBe(false);
+    });
+
+    it('accepts per-element visual.style overrides and rejects invalid labelSize', () => {
+      const valid = validateAdacConfig(
+        config(
+          {},
+          {
+            style: {
+              background: false,
+              fill: '#E9F3E6',
+              border: '#8C4FFF',
+              borderless: true,
+              textColor: '#232F3E',
+              labelSize: 14,
+            },
+          }
+        )
+      );
+      expect(valid.errors).toBeUndefined();
+      expect(valid.valid).toBe(true);
+
+      expect(
+        validateAdacConfig(config({}, { style: { labelSize: 4 } })).valid
+      ).toBe(false);
+    });
+
+    it('accepts connection style, color, and label fields and rejects invalid style', () => {
+      const valid = validateAdacConfig(
+        withConnection({
+          style: 'dashed',
+          color: '#1E8900',
+          label: 'via VPC endpoint',
+        })
+      );
+      expect(valid.errors).toBeUndefined();
+      expect(valid.valid).toBe(true);
+
+      expect(
+        validateAdacConfig(withConnection({ style: 'dotted' })).valid
+      ).toBe(false);
+    });
+  });
 });
 
 describe('layout checks on malformed documents', () => {
