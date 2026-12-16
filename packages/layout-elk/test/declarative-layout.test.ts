@@ -784,7 +784,9 @@ describe.each(PROFILES)(SUITE, (defaults) => {
       const end = await run(config(row({ align: 'end' })));
       expect(bottom(end.box('small'))).toBeCloseTo(bottom(end.box('tall')), 0);
 
-      const center = await run(config(row({ align: 'center' })));
+      const center = await run(
+        config(row({ align: 'center' }), { layoutOptions: { theme: 'dotted' } })
+      );
       const s = center.box('small');
       const t = center.box('tall');
       // leaf nodes are centred on their icon (31px below the top of the box)
@@ -1176,6 +1178,89 @@ describe.each(PROFILES)(SUITE, (defaults) => {
       expect(vpc.layoutOptions!['elk.padding']).toBe(
         '[top=10,left=10,bottom=10,right=10]'
       );
+    });
+  });
+
+  describe('Issue #105 theme, palette, and style propagation', () => {
+    it('propagates theme, palette, containerStyle, labelSize, and diagramTitle onto rootNode.properties', async () => {
+      const g = await buildElkGraph(
+        config(
+          [
+            { id: 'vpc', service: 'vpc' },
+            { id: 'a', ...inVpc },
+          ],
+          {
+            layoutOptions: {
+              theme: 'default',
+              palette: {
+                container: { vpc: { border: '#8C4FFF' } },
+              },
+            },
+          }
+        )
+      );
+      expect(g.properties?.diagramTitle).toBe('layout');
+      expect(g.properties?.theme).toBe('default');
+      expect(g.properties?.containerStyle).toBe('corner-icon');
+      expect(g.properties?.labelSize).toBe(12);
+      expect(g.properties?.palette).toEqual({
+        canvas: '#FFFFFF',
+        edge: '#232F3E',
+        text: '#232F3E',
+        container: { vpc: { border: '#8C4FFF' } },
+      });
+
+      const vpc = g.children!.find((c) => c.id === 'vpc')!;
+      const expectedTop = profile === 'v1' ? 36 : 36;
+      const expectedSide = sidePadding();
+      expect(vpc.layoutOptions!['elk.padding']).toBe(
+        `[top=${expectedTop},left=${expectedSide},bottom=${expectedSide},right=${expectedSide}]`
+      );
+    });
+
+    it('propagates per-element visual.style and connection style/color/dashed/label', async () => {
+      const cfg = config([{ id: 'a' }, { id: 'b' }], {
+        layoutOptions: { theme: 'default' },
+        connections: [
+          {
+            from: 'a',
+            to: 'b',
+            style: 'dashed',
+            color: '#008000',
+            label: 'via VPC endpoint',
+          },
+        ],
+      });
+      cfg.infrastructure.clouds[0].services[0].visual = {
+        style: {
+          fill: '#E9F3E6',
+          border: '#2E7D32',
+          borderless: true,
+          textColor: '#1B5E20',
+          labelSize: 14,
+        },
+      };
+      const g = await buildElkGraph(cfg);
+      const find = (n: ElkNode, id: string): ElkNode | undefined =>
+        n.id === id ? n : n.children?.map((c) => find(c, id)).find((x) => x);
+      const a = find(g, 'a')!;
+      const b = find(g, 'b')!;
+      expect(a.properties).toMatchObject({
+        fill: '#E9F3E6',
+        border: '#2E7D32',
+        borderless: true,
+        textColor: '#1B5E20',
+        labelSize: 14,
+      });
+      expect(b.properties?.labelSize).toBe(12);
+
+      const edge = g.edges![0];
+      expect(edge.labels).toEqual([{ text: 'via VPC endpoint' }]);
+      expect(edge.properties).toMatchObject({
+        style: 'dashed',
+        color: '#008000',
+        dashed: true,
+      });
     });
   });
 });

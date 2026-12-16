@@ -409,11 +409,26 @@ describe('unsupportedLayoutEngineWarning', () => {
 
   it('is silent for properties that work on every engine', () => {
     const shared = config({
-      layoutOptions: { unitSize: 80, background: true, labelMaxChars: 20 },
+      layoutOptions: {
+        unitSize: 80,
+        background: true,
+        labelMaxChars: 20,
+        theme: 'default',
+        palette: {
+          canvas: '#FFFFFF',
+          edge: '#232F3E',
+          text: '#232F3E',
+          container: { vpc: { border: '#8C4FFF' } },
+        },
+        containerStyle: 'corner-icon',
+        labelSize: 12,
+      },
     });
     expect(
       unsupportedLayoutEngineWarning(shared, 'orthogonal')
     ).toBeUndefined();
+    expect(unsupportedLayoutEngineWarning(shared, 'custom')).toBeUndefined();
+    expect(unsupportedLayoutEngineWarning(shared, 'tsm')).toBeUndefined();
   });
 });
 

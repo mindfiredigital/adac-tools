@@ -2,6 +2,7 @@ import { deprecatedLayoutOptionWarning } from '@mindfiredigital/adac-validator';
 import type {
   AdacElementLayout,
   AdacGap,
+  AdacIconSize,
   AdacLayoutAlign,
   AdacLayoutDirection,
   AdacLayoutJustify,
@@ -10,7 +11,10 @@ import type {
   AdacPadding,
   AdacSize,
   AdacConnectionSide,
+  AdacContainerStyle,
   AdacEdgeRouting,
+  AdacPalette,
+  AdacTheme,
 } from '@mindfiredigital/adac-validator';
 
 /**
@@ -164,6 +168,58 @@ export const LAYOUT_DEFAULT_PROFILES: Record<
  */
 export const MIN_DEFAULT_TOP_PADDING = 60;
 
+/** Default node icon width and height in pixels. */
+export const DEFAULT_ICON_SIZE = 42;
+
+export interface ResolvedIconSize {
+  width: number;
+  height: number;
+}
+
+export function resolveIconSize(
+  iconSize: AdacIconSize | undefined
+): ResolvedIconSize {
+  if (iconSize === undefined) {
+    return { width: DEFAULT_ICON_SIZE, height: DEFAULT_ICON_SIZE };
+  }
+  if (typeof iconSize === 'number') {
+    const px = Math.max(16, Math.min(256, iconSize));
+    return { width: px, height: px };
+  }
+  const w = iconSize.width ?? iconSize.height ?? DEFAULT_ICON_SIZE;
+  const h = iconSize.height ?? iconSize.width ?? DEFAULT_ICON_SIZE;
+  return {
+    width: Math.max(16, Math.min(256, w)),
+    height: Math.max(16, Math.min(256, h)),
+  };
+}
+
+/** Derived leaf card dimensions for a given icon size and label font size. */
+export function computeLeafBoxGeometry(
+  iconSize: ResolvedIconSize,
+  labelSize?: number
+): { width: number; height: number; implicitHeight: number } {
+  const width = Math.round(iconSize.width + 10);
+  const px = labelSize ?? 12;
+  const extraLabelH = px > 12 ? Math.round((px - 12) * 2.5) : 0;
+  const height = Math.round(10 + iconSize.height + 9 + 29 + extraLabelH);
+  const implicitHeight = Math.max(64, height - 10);
+  return { width, height, implicitHeight };
+}
+
+/**
+ * Compact top strip padding used when `containerStyle === 'corner-icon'`
+ * unless `containerPadding` is explicitly declared by the author.
+ */
+export const COMPACT_DEFAULT_TOP_PADDING = 36;
+
+/** Default palette applied when `theme === 'default'` (overridden by `palette`). */
+export const DEFAULT_PALETTE: AdacPalette = {
+  canvas: '#FFFFFF',
+  edge: '#232F3E',
+  text: '#232F3E',
+};
+
 /**
  * The profile for a build: the file's own `layoutOptions.defaults` first, then
  * a caller override, then `v1`. An unknown name (the document was not
@@ -216,6 +272,15 @@ export interface NormalizedLayoutOptions {
   edgeLabels: boolean;
   /** Most characters on one line of a node label (undefined: fit the caption). */
   labelMaxChars?: number;
+  theme: AdacTheme;
+  palette?: AdacPalette;
+  containerStyle: AdacContainerStyle;
+  /** Label font size in pixels (defaults to 12 when `theme === 'default'`). */
+  labelSize?: number;
+  /** Resolved node icon dimensions in pixels (defaults to 42×42). */
+  iconSize: ResolvedIconSize;
+  /** Match heights of sibling containers in a horizontal row (defaults to true in `default` theme). */
+  equalContainerHeights: boolean;
 }
 
 /**
@@ -281,6 +346,31 @@ export function normalizeLayoutOptions(
 
   const unitSize = o.unitSize ?? o.unit ?? DEFAULT_UNIT_SIZE;
   const edgeRouting = o.edgeRouting ?? o.routing;
+  const theme: AdacTheme = o.theme ?? 'default';
+  const isDottedTheme = theme === 'dotted';
+  const containerStyle: AdacContainerStyle =
+    o.containerStyle ?? (isDottedTheme ? 'pill' : 'corner-icon');
+  const labelSize: number | undefined =
+    o.labelSize ?? (isDottedTheme ? undefined : 12);
+  const iconSize = resolveIconSize(o.iconSize);
+  const equalContainerHeights = o.equalContainerHeights ?? !isDottedTheme;
+
+  const palette: AdacPalette | undefined = !isDottedTheme
+    ? {
+        ...DEFAULT_PALETTE,
+        ...o.palette,
+        ...(o.palette?.container
+          ? { container: { ...o.palette.container } }
+          : {}),
+      }
+    : o.palette
+      ? {
+          ...o.palette,
+          ...(o.palette.container
+            ? { container: { ...o.palette.container } }
+            : {}),
+        }
+      : undefined;
 
   let containerPadding = resolvePadding(o.containerPadding, unitSize);
   if (
@@ -289,7 +379,10 @@ export function normalizeLayoutOptions(
   ) {
     containerPadding = {
       ...containerPadding,
-      top: Math.max(containerPadding.top, MIN_DEFAULT_TOP_PADDING),
+      top:
+        containerStyle === 'corner-icon'
+          ? COMPACT_DEFAULT_TOP_PADDING
+          : Math.max(containerPadding.top, MIN_DEFAULT_TOP_PADDING),
     };
   }
 
@@ -310,6 +403,12 @@ export function normalizeLayoutOptions(
     background: o.background ?? false,
     edgeLabels: o.edgeLabels ?? true,
     labelMaxChars: o.labelMaxChars,
+    theme,
+    palette,
+    containerStyle,
+    labelSize,
+    iconSize,
+    equalContainerHeights,
   };
 }
 

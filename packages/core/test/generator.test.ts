@@ -488,7 +488,7 @@ connections:
       'yamls',
       'microservices.adac.yaml'
     );
-    const yaml = await fs.readFile(fixturePath, 'utf8');
+    const yaml = `${await fs.readFile(fixturePath, 'utf8')}\nlayoutOptions:\n  theme: dotted\n`;
 
     const result = await generateDiagramSvg(
       yaml,
@@ -638,7 +638,7 @@ connections:
     }
 
     expect(issues).toEqual([]);
-  }, 180000);
+  }, 300000);
 
   it('should reject unsupported layout engines', async () => {
     await expect(

@@ -69,7 +69,11 @@ describe('applyLayoutDefaults', () => {
 
 describe('normalizeLayoutOptions with defaults', () => {
   it('resolves default lengths through unitSize like declared ones', () => {
-    const o = normalizeLayoutOptions({ unitSize: 200 }, undefined, V1);
+    const o = normalizeLayoutOptions(
+      { unitSize: 200, theme: 'dotted' },
+      undefined,
+      V1
+    );
     expect(o.containerPadding).toEqual({
       top: 120,
       right: 60,
@@ -79,8 +83,12 @@ describe('normalizeLayoutOptions with defaults', () => {
     expect(o.provenance.containerPadding).toBe('default');
   });
 
-  it('keeps the default top padding at 60px when unitSize is small', () => {
-    const o = normalizeLayoutOptions({ unitSize: 50 }, undefined, V1);
+  it('keeps the default top padding at 60px when unitSize is small in dotted theme', () => {
+    const o = normalizeLayoutOptions(
+      { unitSize: 50, theme: 'dotted' },
+      undefined,
+      V1
+    );
     // the sides still scale (0.3 × 50); only the title band has a floor
     expect(o.containerPadding).toEqual({
       top: 60,
@@ -227,7 +235,7 @@ describe('default profile in the graph', () => {
     const found = paddings(graph);
     expect(found.length).toBeGreaterThan(0);
     expect(new Set(found).size).toBe(1);
-    expect(found[0]).toContain('top=60');
+    expect(found[0]).toContain('top=36');
     expect(found[0]).toContain('left=30');
   });
 
@@ -236,7 +244,7 @@ describe('default profile in the graph', () => {
     cfg.layoutOptions = { defaults: 'none' };
     const graph = await buildElkGraph(cfg, { onWarning: () => {} });
     expect(new Set(paddings(graph))).toEqual(
-      new Set(['[top=60,left=40,bottom=40,right=40]'])
+      new Set(['[top=36,left=40,bottom=40,right=40]'])
     );
   });
 
@@ -248,7 +256,7 @@ describe('default profile in the graph', () => {
       layoutDefaults: LAYOUT_DEFAULT_PROFILES.v1,
     });
     expect(new Set(paddings(graph))).toEqual(
-      new Set(['[top=60,left=40,bottom=40,right=40]'])
+      new Set(['[top=36,left=40,bottom=40,right=40]'])
     );
   });
 
@@ -274,7 +282,7 @@ describe('default profile in the graph', () => {
       declarativeStyle: false,
     });
     expect(new Set(paddings(graph))).toEqual(
-      new Set(['[top=60,left=40,bottom=40,right=40]'])
+      new Set(['[top=36,left=40,bottom=40,right=40]'])
     );
   });
 
