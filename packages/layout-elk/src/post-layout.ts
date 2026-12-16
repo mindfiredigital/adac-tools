@@ -1,9 +1,19 @@
+import { DEFAULT_ICON_SIZE } from './layout-defaults.js';
+import { packLargeFlow } from './adaptive-flow.js';
 import type { ElkEdge, ElkEdgeSection, ElkNode } from './types.js';
 import {
   DEFAULT_CONTAINER_BOX,
   isLayoutOnlyEdge,
   LAYOUT_LINE_TYPE,
 } from './declarative-layout.js';
+
+export function tryAdaptiveLayout(graph: ElkNode) {
+  if (!graph.properties?.adaptiveFlow) return undefined;
+  const layout = structuredClone(graph);
+  if (!packLargeFlow(layout, ICON_BAND_TOP + iconBandHeightOf(layout) / 2))
+    return undefined;
+  return { layout, warnings: checkGeometry(layout, []) };
+}
 
 /**
  * Runs on the node tree returned by ELK. It realises the parts of the
@@ -18,8 +28,14 @@ import {
  *
  * Returns human-readable warnings (e.g. a container larger than its maxSize).
  */
-export function applyLayoutPostProcessing(layout: ElkNode): string[] {
+export function applyLayoutPostProcessing(
+  layout: ElkNode,
+  compact = false
+): string[] {
   const warnings: string[] = [];
+  if (packLargeFlow(layout, ICON_BAND_TOP + iconBandHeightOf(layout) / 2)) {
+    return checkGeometry(layout, warnings);
+  }
   const pre = absolutePositions(layout);
   const preSize = sizes(layout);
 
@@ -41,31 +57,142 @@ export function applyLayoutPostProcessing(layout: ElkNode): string[] {
     moved = true;
     arrangeAll();
   }
+  if (moved) fixEdges(layout, pre, preSize);
+  compactLayoutSpacing(layout, compact);
+  const preEq = absolutePositions(layout);
+  const preEqSize = sizes(layout);
+  let postCompactMoved = false;
   if (equalizeSiblingContainerCrossSizes(layout)) {
-    moved = true;
+    postCompactMoved = true;
     arrangeAll();
   }
-  if (alignRootContainers(layout)) moved = true;
-
-  if (moved) fixEdges(layout, pre, preSize);
-  if (compactHorizontalSpacing(layout)) {
-    const preCompact = absolutePositions(layout);
-    const preCompactSize = sizes(layout);
-    // Re-sync moved flags by fixing edges against pre-compaction coordinates:
-    // handled inside compactHorizontalSpacing via fixEdges.
-    void preCompact;
-    void preCompactSize;
-  }
+  if (alignRootContainers(layout)) postCompactMoved = true;
+  if (separateOverlappingSiblings(layout)) postCompactMoved = true;
+  if (postCompactMoved) fixEdges(layout, preEq, preEqSize);
   routeDeferredEdges(layout);
   attachHintedSides(layout);
   distributeEdgeEnds(layout);
   avoidCrossedContainers(layout);
-  routeClearOfObstacles(layout);
-  separateParallelRuns(layout);
+  routeClearOfObstacles(layout, warnings);
+  separateParallelRuns(layout, compact);
   // checked last, against the final (trimmed / straightened) boxes
   walk(layout, (node) => {
     checkMaxSize(node, warnings);
   });
+  return checkGeometry(layout, warnings);
+}
+
+// A resized descendant can invalidate the clearance ELK reserved for a
+// sibling. Work inside out, preserving physical order on the cheaper axis.
+function separateOverlappingSiblings(parent: ElkNode): boolean {
+  const kids = parent.children ?? [];
+  if (!kids.length) return false;
+  let changed = false;
+  for (const child of kids) {
+    if (separateOverlappingSiblings(child)) changed = true;
+  }
+  const plan = (axis: 'x' | 'y') => {
+    const other = axis === 'x' ? 'y' : 'x';
+    const size = axis === 'x' ? 'width' : 'height';
+    const span = axis === 'x' ? 'height' : 'width';
+    const gap =
+      (axis === 'x'
+        ? parent.properties?.declaredGapX
+        : parent.properties?.declaredGapY) ?? 24;
+    const sorted = [...kids].sort((a, b) => (a[axis] ?? 0) - (b[axis] ?? 0));
+    const shifts = new Map<ElkNode, number>();
+    let cost = 0;
+    let active: ElkNode[] = [];
+    for (const n of sorted) {
+      const original = n[axis] ?? 0;
+      let pos = original;
+      const end = (k: ElkNode) =>
+        (shifts.get(k) ?? k[axis] ?? 0) + (k[size] ?? 0);
+      active = active.filter((k) => end(k) > original + 0.5);
+      for (const k of active) {
+        if (
+          end(k) > pos + 0.5 &&
+          (k[other] ?? 0) + (k[span] ?? 0) > (n[other] ?? 0) + 0.5 &&
+          (n[other] ?? 0) + (n[span] ?? 0) > (k[other] ?? 0) + 0.5
+        ) {
+          pos = end(k) + gap;
+        }
+      }
+      if (pos > original) {
+        shifts.set(n, pos);
+        cost += pos - original;
+      }
+      active.push(n);
+    }
+    return { axis, cost, shifts };
+  };
+  const first = plan((parent.width ?? 0) >= (parent.height ?? 0) ? 'x' : 'y');
+  if (first.cost) {
+    const second = plan(first.axis === 'x' ? 'y' : 'x');
+    const best = first.cost <= second.cost ? first : second;
+    for (const [n, pos] of best.shifts) n[best.axis] = pos;
+    changed = true;
+  }
+  if (changed && !parent.properties?.explicitSize) {
+    for (const n of kids) {
+      parent.width = Math.max(
+        parent.width ?? 0,
+        (n.x ?? 0) + (n.width ?? 0) + 12
+      );
+      parent.height = Math.max(
+        parent.height ?? 0,
+        (n.y ?? 0) + (n.height ?? 0) + 12
+      );
+    }
+  }
+  return changed;
+}
+
+// Inspect sibling boxes in their common frame. Stop at the first overlap
+// per group so a faulty layout cannot generate a warning per pair.
+function checkGeometry(root: ElkNode, warnings: string[]): string[] {
+  let leaves = 0;
+  let area = 0;
+  walk(root, (parent) => {
+    if (!parent.children?.length) {
+      leaves++;
+      area += (parent.width ?? 0) * (parent.height ?? 0);
+      return;
+    }
+    const horizontal = (parent.width ?? 0) >= (parent.height ?? 0);
+    const start = (n: ElkNode) => (horizontal ? n.x : n.y) ?? 0;
+    const kids = [...parent.children].sort((a, b) => start(a) - start(b));
+    for (let i = 0; i < kids.length; i++) {
+      const a = kids[i];
+      const end = start(a) + ((horizontal ? a.width : a.height) ?? 0);
+      for (let j = i + 1; j < kids.length && start(kids[j]) < end - 0.5; j++) {
+        const b = kids[j];
+        if (
+          (a.x ?? 0) < (b.x ?? 0) + (b.width ?? 0) - 0.5 &&
+          (b.x ?? 0) < (a.x ?? 0) + (a.width ?? 0) - 0.5 &&
+          (a.y ?? 0) < (b.y ?? 0) + (b.height ?? 0) - 0.5 &&
+          (b.y ?? 0) < (a.y ?? 0) + (a.height ?? 0) - 0.5
+        ) {
+          warnings.push(
+            `[layout] Nodes "${a.id}" and "${b.id}" overlap in "${parent.id}".`
+          );
+          return;
+        }
+      }
+    }
+  });
+  const w = root.width ?? 0,
+    h = root.height ?? 0;
+  if (
+    leaves >= 16 &&
+    w &&
+    h &&
+    (Math.max(w / h, h / w) > 10 || area < w * h * 0.025)
+  ) {
+    warnings.push(
+      '[layout] Sparse or elongated diagram. Consider grouping related nodes or wrapping large containers.'
+    );
+  }
   return warnings;
 }
 
@@ -159,8 +286,11 @@ function restack(node: ElkNode): boolean {
   }
   if (node.properties?.stackGap !== undefined) {
     const pad = node.properties?.arrangement?.padding;
+    const defaultPad = node.properties?.type === LAYOUT_LINE_TYPE ? 0 : 30;
     const needed =
-      cursor - gap + (horizontal ? (pad?.right ?? 30) : (pad?.bottom ?? 30));
+      cursor -
+      gap +
+      (horizontal ? (pad?.right ?? defaultPad) : (pad?.bottom ?? defaultPad));
     if (horizontal && node.width !== undefined && needed > node.width + 0.5) {
       node.width = Math.round(needed);
       moved = true;
@@ -350,21 +480,33 @@ function alignRootContainers(root: ElkNode): boolean {
   const owner = (ref: string | undefined) =>
     ref ? (ownerOf.get(ref) ?? ref) : undefined;
 
-  const iconBandH = iconBandHeightOf(root);
-  const attachAbsY = (n: ElkNode, p: Pt) =>
-    p.y +
-    (isIconNode(n)
-      ? ICON_BAND_TOP + Math.min(iconBandH, (n.height ?? 0) - ICON_BAND_TOP) / 2
-      : (n.height ?? 0) / 2);
+  const rootDir = root.layoutOptions?.['elk.direction'];
+  const rootVertical =
+    (root.properties?.mainAxis ??
+      (rootDir === 'DOWN' || rootDir === 'UP' ? 'vertical' : 'horizontal')) ===
+    'vertical';
 
-  const dyBoundsByContainer = new Map<string, { min: number; max: number }>();
-  const recordDy = (id: string, dy: number) => {
-    const cur = dyBoundsByContainer.get(id);
+  const iconBandH = iconBandHeightOf(root);
+  const attachAbsCross = (n: ElkNode, p: Pt) =>
+    rootVertical
+      ? p.x + (n.width ?? 0) / 2
+      : p.y +
+        (isIconNode(n)
+          ? ICON_BAND_TOP +
+            Math.min(iconBandH, (n.height ?? 0) - ICON_BAND_TOP) / 2
+          : (n.height ?? 0) / 2);
+
+  const shiftBoundsByContainer = new Map<
+    string,
+    { min: number; max: number }
+  >();
+  const recordShift = (id: string, delta: number) => {
+    const cur = shiftBoundsByContainer.get(id);
     if (cur) {
-      if (dy < cur.min) cur.min = dy;
-      if (dy > cur.max) cur.max = dy;
+      if (delta < cur.min) cur.min = delta;
+      if (delta > cur.max) cur.max = delta;
     } else {
-      dyBoundsByContainer.set(id, { min: dy, max: dy });
+      shiftBoundsByContainer.set(id, { min: delta, max: delta });
     }
   };
   walk(root, (n) => {
@@ -382,16 +524,22 @@ function alignRootContainers(root: ElkNode): boolean {
       const srcPos = srcId ? abs.get(srcId) : undefined;
       const tgtPos = tgtId ? abs.get(tgtId) : undefined;
       if (!srcNode || !tgtNode || !srcPos || !tgtPos) return;
-      const srcH = srcTop.height ?? 0;
-      const tgtH = tgtTop.height ?? 0;
+      const srcCross = rootVertical
+        ? (srcTop.width ?? 0)
+        : (srcTop.height ?? 0);
+      const tgtCross = rootVertical
+        ? (tgtTop.width ?? 0)
+        : (tgtTop.height ?? 0);
       const srcIsContainer = (srcTop.children?.length ?? 0) > 0;
       const tgtIsContainer = (tgtTop.children?.length ?? 0) > 0;
-      if (srcIsContainer && tgtIsContainer && tgtH > srcH + 10) {
-        const dy = attachAbsY(tgtNode, tgtPos) - attachAbsY(srcNode, srcPos);
-        recordDy(srcTop.id, dy);
-      } else if (tgtIsContainer && srcIsContainer && srcH > tgtH + 10) {
-        const dy = attachAbsY(srcNode, srcPos) - attachAbsY(tgtNode, tgtPos);
-        recordDy(tgtTop.id, dy);
+      if (srcIsContainer && tgtIsContainer && tgtCross > srcCross + 10) {
+        const d =
+          attachAbsCross(tgtNode, tgtPos) - attachAbsCross(srcNode, srcPos);
+        recordShift(srcTop.id, d);
+      } else if (tgtIsContainer && srcIsContainer && srcCross > tgtCross + 10) {
+        const d =
+          attachAbsCross(srcNode, srcPos) - attachAbsCross(tgtNode, tgtPos);
+        recordShift(tgtTop.id, d);
       }
     });
   });
@@ -399,19 +547,22 @@ function alignRootContainers(root: ElkNode): boolean {
   const pad = innerPadding(root, true);
   let moved = false;
   for (const c of kids) {
-    const bounds = dyBoundsByContainer.get(c.id);
+    const bounds = shiftBoundsByContainer.get(c.id);
     if (!bounds) continue;
-    const { min: minDy, max: maxDy } = bounds;
-    if (maxDy - minDy > 32) continue;
-    const dy = (minDy + maxDy) / 2;
-    if (Math.abs(dy) < 0.75) continue;
-    const x = c.x ?? 0;
-    const y = (c.y ?? 0) + dy;
+    const { min: minD, max: maxD } = bounds;
+    if (maxD - minD > 32) continue;
+    const delta = (minD + maxD) / 2;
+    if (Math.abs(delta) < 0.75) continue;
     const w = c.width ?? 0;
     const h = c.height ?? 0;
+    const x = rootVertical ? (c.x ?? 0) + delta : (c.x ?? 0);
+    const y = rootVertical ? (c.y ?? 0) : (c.y ?? 0) + delta;
     if (
-      y < pad.top ||
-      (root.height !== undefined && y + h > root.height - pad.bottom)
+      rootVertical
+        ? x < pad.left ||
+          (root.width !== undefined && x + w > root.width - pad.right)
+        : y < pad.top ||
+          (root.height !== undefined && y + h > root.height - pad.bottom)
     ) {
       continue;
     }
@@ -424,7 +575,8 @@ function alignRootContainers(root: ElkNode): boolean {
         (s.y ?? 0) < y + h + 8
     );
     if (clash) continue;
-    c.y = y;
+    if (rootVertical) c.x = x;
+    else c.y = y;
     moved = true;
   }
   return moved;
@@ -927,9 +1079,9 @@ const MIN_EDGE_GAP = 16;
  * renderer's icon (42px at 10px from the top, on a pill with 5px padding).
  */
 const ICON_BAND_TOP = 5;
-const DEFAULT_ICON_BAND_HEIGHT = 52;
+const DEFAULT_ICON_BAND_HEIGHT = DEFAULT_ICON_SIZE + 10;
 const iconBandHeightOf = (root: ElkNode): number =>
-  (root.properties?.iconSize?.height ?? 42) + 10;
+  (root.properties?.iconSize?.height ?? DEFAULT_ICON_SIZE) + 10;
 
 type Side = 'W' | 'E' | 'N' | 'S';
 
@@ -1017,10 +1169,12 @@ function straightenLeafLinks(
   }
   const iconBandH = iconBandHeightOf(root);
   /** Where a lone edge meets the node: the icon's middle, or the side's. */
-  const attachY = (n: ElkNode, b: AbsBox) =>
-    isIconNode(n)
-      ? b.y + ICON_BAND_TOP + Math.min(iconBandH, b.h - ICON_BAND_TOP) / 2
-      : b.y + b.h / 2;
+  const attachCoord = (n: ElkNode, b: AbsBox, horizSide: boolean) =>
+    horizSide
+      ? isIconNode(n)
+        ? b.y + ICON_BAND_TOP + Math.min(iconBandH, b.h - ICON_BAND_TOP) / 2
+        : b.y + b.h / 2
+      : b.x + b.w / 2;
 
   /** The container whose arrangement governs `node`, past wrapped-line groups. */
   const arrangedAncestor = (node: ElkNode): ElkNode | undefined => {
@@ -1038,52 +1192,54 @@ function straightenLeafLinks(
     if (straightened.has(e.poly)) continue;
     const me = info.get(e.nodeId);
     if (!me?.parent || !isIconNode(me.node)) continue;
-    // an explicit align places the item on the cross axis, and a justify on a
-    // vertical stack spaces the items along y; moving the item to meet its
-    // partner would undo either; this holds for the root too, whose align is
-    // only set when the file declares layoutOptions.align (the default
-    // profiles leave align out)
+    const horizSide = e.side === 'W' || e.side === 'E';
+    // an explicit align places the item on the cross axis, and a justify on the
+    // cross-to-edge-axis stack spaces items along that axis; moving the item
+    // would undo either.
     const arrangement = arrangedAncestor(me.parent)?.properties?.arrangement;
     if (arrangement?.align) continue;
     if (
-      arrangement?.mainAxis === 'vertical' &&
+      arrangement?.mainAxis === (horizSide ? 'vertical' : 'horizontal') &&
       arrangement.justify &&
       arrangement.justify !== 'start'
     ) {
       continue;
     }
-    if (e.side !== 'W' && e.side !== 'E') continue;
     if (perNode.get(e.nodeId) !== 1) continue;
     const other = ends.find((o) => o.poly === e.poly && o !== e);
     if (!other || other.nodeId === e.nodeId) continue;
-    if (other.side !== 'W' && other.side !== 'E') {
-      // If a lone top-level leaf node receives an edge from a N/S-hinted node,
-      // align the top-level leaf with the edge's horizontal corridor so it
-      // enters straight without an extra vertical step.
+    const otherSameAxis = horizSide
+      ? other.side === 'W' || other.side === 'E'
+      : other.side === 'N' || other.side === 'S';
+    if (!otherSameAxis) {
+      // If a lone top-level leaf node receives an edge from a perpendicular
+      // side, align the leaf with the edge's corridor so it enters straight.
       const pts = [
         e.poly.section.startPoint,
         ...(e.poly.section.bendPoints ?? []),
         e.poly.section.endPoint,
       ];
+      if (me.parent !== root || pts.length < 3) continue;
+      const corridorPt = e.end === 'end' ? pts[1] : pts[pts.length - 2];
+      const corridorCoord = horizSide
+        ? corridorPt.y + e.poly.origin.y
+        : corridorPt.x + e.poly.origin.x;
+      const myBox = boxOf(e.nodeId);
+      if (!myBox) continue;
+      const delta = corridorCoord - attachCoord(me.node, myBox, horizSide);
+      if (Math.abs(delta) < 0.75) continue;
+      const pad = innerPadding(me.parent, true);
+      const w = me.node.width ?? 0;
+      const h = me.node.height ?? 0;
+      const x = horizSide ? (me.node.x ?? 0) : (me.node.x ?? 0) + delta;
+      const y = horizSide ? (me.node.y ?? 0) + delta : (me.node.y ?? 0);
       if (
-        me.parent !== root ||
-        (other.side !== 'N' && other.side !== 'S') ||
-        pts.length < 3
+        horizSide
+          ? y < pad.top || y + h > (me.parent.height ?? 0) - pad.bottom
+          : x < pad.left || x + w > (me.parent.width ?? 0) - pad.right
       ) {
         continue;
       }
-      const corridorPt = e.end === 'end' ? pts[1] : pts[pts.length - 2];
-      const corridorY = corridorPt.y + e.poly.origin.y;
-      const myBox = boxOf(e.nodeId);
-      if (!myBox) continue;
-      const dy = corridorY - attachY(me.node, myBox);
-      if (Math.abs(dy) < 0.75) continue;
-      const pad = innerPadding(me.parent, true);
-      const y = (me.node.y ?? 0) + dy;
-      const h = me.node.height ?? 0;
-      if (y < pad.top || y + h > (me.parent.height ?? 0) - pad.bottom) continue;
-      const x = me.node.x ?? 0;
-      const w = me.node.width ?? 0;
       const clash = (me.parent.children ?? []).some(
         (s) =>
           s !== me.node &&
@@ -1093,9 +1249,15 @@ function straightenLeafLinks(
           (s.y ?? 0) < y + h + 8
       );
       if (clash) continue;
-      me.node.y = y;
+      if (horizSide) me.node.y = y;
+      else me.node.x = x;
       const i = e.end === 'start' ? 0 : pts.length - 1;
-      shiftEndRun(pts, i, 'y', pts[i].y + dy);
+      shiftEndRun(
+        pts,
+        i,
+        horizSide ? 'y' : 'x',
+        pts[i][horizSide ? 'y' : 'x'] + delta
+      );
       straightened.add(e.poly);
       moved = true;
       continue;
@@ -1106,19 +1268,27 @@ function straightenLeafLinks(
     const otherBox = boxOf(other.nodeId);
     if (!otherInfo || !myBox || !otherBox) continue;
 
-    const dy = attachY(otherInfo.node, otherBox) - attachY(me.node, myBox);
+    const delta =
+      attachCoord(otherInfo.node, otherBox, horizSide) -
+      attachCoord(me.node, myBox, horizSide);
     // a node standing on its own at the top level has no neighbours to disturb,
     // so it may travel the whole way to its partner
     const limit = me.parent === root ? Infinity : MAX_STRAIGHTEN;
-    if (Math.abs(dy) < 0.75 || Math.abs(dy) > limit) continue;
+    if (Math.abs(delta) < 0.75 || Math.abs(delta) > limit) continue;
 
     const parent = me.parent;
     const pad = innerPadding(parent, parent === root);
-    const y = (me.node.y ?? 0) + dy;
-    const h = me.node.height ?? 0;
-    if (y < pad.top || y + h > (parent.height ?? 0) - pad.bottom) continue;
-    const x = me.node.x ?? 0;
     const w = me.node.width ?? 0;
+    const h = me.node.height ?? 0;
+    const x = horizSide ? (me.node.x ?? 0) : (me.node.x ?? 0) + delta;
+    const y = horizSide ? (me.node.y ?? 0) + delta : (me.node.y ?? 0);
+    if (
+      horizSide
+        ? y < pad.top || y + h > (parent.height ?? 0) - pad.bottom
+        : x < pad.left || x + w > (parent.width ?? 0) - pad.right
+    ) {
+      continue;
+    }
     const clash = (parent.children ?? []).some(
       (s) =>
         s !== me.node &&
@@ -1129,7 +1299,8 @@ function straightenLeafLinks(
     );
     if (clash) continue;
 
-    me.node.y = y;
+    if (horizSide) me.node.y = y;
+    else me.node.x = x;
     // carry the edge's end (and the corner beside it, if the segment runs
     // along the side's normal) with the node, so it is found on the node again
     const { section } = e.poly;
@@ -1139,18 +1310,23 @@ function straightenLeafLinks(
       section.endPoint,
     ];
     const i = e.end === 'start' ? 0 : pts.length - 1;
-    shiftEndRun(pts, i, 'y', pts[i].y + dy);
+    shiftEndRun(
+      pts,
+      i,
+      horizSide ? 'y' : 'x',
+      pts[i][horizSide ? 'y' : 'x'] + delta
+    );
     straightened.add(e.poly);
     moved = true;
   }
   return moved;
 }
 
-/** Top / bottom space a container keeps free of children (title band etc.). */
+/** Padding space a container keeps free of children (title band, side gutters). */
 function innerPadding(
   container: ElkNode,
   isRoot: boolean
-): { top: number; bottom: number } {
+): { top: number; bottom: number; left: number; right: number } {
   const arranged = container.properties?.arrangement?.padding;
   if (arranged) return arranged;
   const elk = container.layoutOptions?.['elk.padding'];
@@ -1162,6 +1338,8 @@ function innerPadding(
   return {
     top: side('top') ?? (isContainer ? DEFAULT_CONTAINER_BOX.top : 0),
     bottom: side('bottom') ?? (isContainer ? DEFAULT_CONTAINER_BOX.bottom : 0),
+    left: side('left') ?? (isContainer ? DEFAULT_CONTAINER_BOX.left : 0),
+    right: side('right') ?? (isContainer ? DEFAULT_CONTAINER_BOX.right : 0),
   };
 }
 
@@ -1177,13 +1355,30 @@ function innerPadding(
  */
 function distributeEdgeEnds(root: ElkNode): void {
   const nodes = new Map<string, ElkNode>();
+  const parentOf = new Map<string, string | undefined>();
   const ownerOf = new Map<string, string>();
-  walk(root, (n) => {
+  const explicitPortSide = new Set<string>();
+  const index = (n: ElkNode, parent?: ElkNode) => {
     nodes.set(n.id, n);
-    n.ports?.forEach((p) => ownerOf.set(p.id, n.id));
-  });
+    if (parent) parentOf.set(n.id, parent.id);
+    n.ports?.forEach((p) => {
+      ownerOf.set(p.id, n.id);
+      const elkSide = (p.layoutOptions as Record<string, string> | undefined)?.[
+        'elk.port.side'
+      ];
+      if (elkSide) explicitPortSide.add(p.id);
+    });
+    n.children?.forEach((c) => index(c, n));
+  };
+  index(root);
   const owner = (ref: string | undefined) =>
     ref ? (ownerOf.get(ref) ?? ref) : undefined;
+  const isAncestor = (a: string, b: string): boolean => {
+    for (let cur: string | undefined = b; cur; cur = parentOf.get(cur)) {
+      if (cur === a) return true;
+    }
+    return false;
+  };
 
   let abs = absolutePositions(root);
   const boxOf = (id: string): AbsBox | undefined => {
@@ -1238,10 +1433,52 @@ function distributeEdgeEnds(root: ElkNode): void {
             ['end', owner(edge.targets?.[0]), last, first],
           ];
           const bidir = Boolean(edge.properties?.bidirectional);
+          const srcRef = edge.sources?.[0];
+          const dstRef = edge.targets?.[0];
+          const srcId = owner(srcRef);
+          const dstId = owner(dstRef);
+          const srcBox = srcId ? boxOf(srcId) : undefined;
+          const dstBox = dstId ? boxOf(dstId) : undefined;
+          const canNormalizeSide =
+            srcId &&
+            dstId &&
+            srcBox &&
+            dstBox &&
+            !isAncestor(srcId, dstId) &&
+            !isAncestor(dstId, srcId);
+          const normalizeFacingSide = (
+            side: Side,
+            end: EdgeEnd['end']
+          ): Side => {
+            if (!canNormalizeSide || !srcBox || !dstBox) return side;
+            const hint =
+              end === 'start'
+                ? edge.properties?.sideHintSource
+                : edge.properties?.sideHintTarget;
+            const portRef = end === 'start' ? srcRef : dstRef;
+            if (hint || (portRef && explicitPortSide.has(portRef))) return side;
+            const gap = 16;
+            if (srcBox.x + srcBox.w + gap < dstBox.x) {
+              if (end === 'start' && side === 'W') return 'E';
+              if (end === 'end' && side === 'E') return 'W';
+            } else if (dstBox.x + dstBox.w + gap < srcBox.x) {
+              if (end === 'start' && side === 'E') return 'W';
+              if (end === 'end' && side === 'W') return 'E';
+            }
+            if (srcBox.y + srcBox.h + gap < dstBox.y) {
+              if (end === 'start' && side === 'N') return 'S';
+              if (end === 'end' && side === 'S') return 'N';
+            } else if (dstBox.y + dstBox.h + gap < srcBox.y) {
+              if (end === 'start' && side === 'S') return 'N';
+              if (end === 'end' && side === 'N') return 'S';
+            }
+            return side;
+          };
           for (const [end, id, here, there] of ref) {
             const box = id ? boxOf(id) : undefined;
-            const side = box ? sideOf(here, box) : undefined;
-            if (!id || !side) continue;
+            const rawSide = box ? sideOf(here, box) : undefined;
+            if (!id || !rawSide) continue;
+            const side = normalizeFacingSide(rawSide, end);
             ends.push({
               poly,
               end,
@@ -1289,7 +1526,28 @@ function distributeEdgeEnds(root: ElkNode): void {
         ? Math.min(iconBandH, box.h - ICON_BAND_TOP)
         : box.h
       : box.w;
-    const sorted = [...group].sort((a, b) => remoteOf(a) - remoteOf(b));
+    const boxCenterCross = horizontalSide
+      ? box.x + box.w / 2
+      : box.y + box.h / 2;
+    const boxCenterAlong = from + len / 2;
+    const remoteCross = (e: EdgeEnd): number => {
+      const pair = byPoly.get(e.poly);
+      const other = pair?.[e.end === 'start' ? 'end' : 'start'];
+      const q = other ? target.get(other) : undefined;
+      if (q) return horizontalSide ? q.x : q.y;
+      const pts = e.poly.pts;
+      const far = e.end === 'start' ? pts[pts.length - 1] : pts[0];
+      return horizontalSide ? far.x : far.y;
+    };
+    const sorted = [...group].sort((a, b) => {
+      const ra = remoteOf(a);
+      const rb = remoteOf(b);
+      if (Math.abs(ra - rb) >= 4) return ra - rb;
+      // Same along-axis target coordinate: nest nearer targets inside farther ones.
+      const distA = Math.abs(remoteCross(a) - boxCenterCross);
+      const distB = Math.abs(remoteCross(b) - boxCenterCross);
+      return (ra + rb) / 2 >= boxCenterAlong ? distA - distB : distB - distA;
+    });
     // a lone edge follows its other end only while that end lies on the icon,
     // so nearly aligned boxes are linked by a straight line; otherwise it
     // meets the middle of the icon. Large macro containers also follow their
@@ -1659,7 +1917,7 @@ function containerHeaderBounds(
  * route that collides with an obstacle is re-routed along clear orthogonal
  * channel tracks around all obstacles and parallel runs.
  */
-function routeClearOfObstacles(root: ElkNode): void {
+function routeClearOfObstacles(root: ElkNode, warnings: string[]): void {
   const abs = absolutePositions(root);
   const parentOf = new Map<string, string | undefined>();
   const nodes = new Map<string, ElkNode>();
@@ -1913,7 +2171,11 @@ function routeClearOfObstacles(root: ElkNode): void {
     return { x: pt.x + d.x * baseDist, y: pt.y + d.y * baseDist };
   };
 
-  const mergeTracks = (raw: number[], pinned: number[]): number[] => {
+  const mergeTracks = (
+    raw: number[],
+    pinned: number[],
+    minGap = 4
+  ): number[] => {
     const pinSet = new Set(pinned.map((v) => Math.round(v * 10) / 10));
     const sorted = [...raw].sort((a, b) => a - b);
     const out: number[] = [];
@@ -1922,7 +2184,7 @@ function routeClearOfObstacles(root: ElkNode): void {
       const last = out[out.length - 1];
       if (last === undefined) {
         out.push(rounded);
-      } else if (Math.abs(rounded - last) < 4) {
+      } else if (Math.abs(rounded - last) < minGap) {
         if (pinSet.has(rounded) && !pinSet.has(last)) {
           out[out.length - 1] = rounded;
         }
@@ -1939,34 +2201,86 @@ function routeClearOfObstacles(root: ElkNode): void {
     return out.sort((a, b) => a - b);
   };
 
-  const routedSegs: Seg[] = [];
-
-  const recordSegs = (pts: Pt[]) => {
-    for (let i = 0; i < pts.length - 1; i++) {
-      routedSegs.push({ a: pts[i], b: pts[i + 1] });
+  const countSegCrossings = (a: Pt, b: Pt, segs: Seg[]): number => {
+    const isH = Math.abs(a.y - b.y) < 0.75;
+    const isV = Math.abs(a.x - b.x) < 0.75;
+    if (!isH && !isV) return 0;
+    let hits = 0;
+    if (isH) {
+      const xMin = Math.min(a.x, b.x) + 1.5;
+      const xMax = Math.max(a.x, b.x) - 1.5;
+      if (xMax <= xMin) return 0;
+      for (const o of segs) {
+        if (Math.abs(o.a.x - o.b.x) >= 0.75) continue;
+        const ox = o.a.x;
+        if (ox < xMin || ox > xMax) continue;
+        const oy0 = Math.min(o.a.y, o.b.y) + 1.5;
+        const oy1 = Math.max(o.a.y, o.b.y) - 1.5;
+        if (a.y >= oy0 && a.y <= oy1) hits++;
+      }
+    } else {
+      const yMin = Math.min(a.y, b.y) + 1.5;
+      const yMax = Math.max(a.y, b.y) - 1.5;
+      if (yMax <= yMin) return 0;
+      for (const o of segs) {
+        if (Math.abs(o.a.y - o.b.y) >= 0.75) continue;
+        const oy = o.a.y;
+        if (oy < yMin || oy > yMax) continue;
+        const ox0 = Math.min(o.a.x, o.b.x) + 1.5;
+        const ox1 = Math.max(o.a.x, o.b.x) - 1.5;
+        if (a.x >= ox0 && a.x <= ox1) hits++;
+      }
     }
+    return hits;
   };
 
-  const parallelOverlap = (a: Pt, b: Pt): boolean => {
+  const parallelOverlap = (a: Pt, b: Pt, segs: Seg[]): boolean => {
+    if (Math.hypot(a.x - b.x, a.y - b.y) < 1) return false;
     const vertical = Math.abs(a.x - b.x) < 0.5;
-    return routedSegs.some((o) => {
+    return segs.some((o) => {
+      if (Math.hypot(o.a.x - o.b.x, o.a.y - o.b.y) < 1) return false;
       const ov = Math.abs(o.a.x - o.b.x) < 0.5;
       if (ov !== vertical) return false;
       if (vertical) {
         return (
-          Math.abs(o.a.x - a.x) < 7 &&
+          Math.abs(o.a.x - a.x) < 8 &&
           Math.min(Math.max(o.a.y, o.b.y), Math.max(a.y, b.y)) -
             Math.max(Math.min(o.a.y, o.b.y), Math.min(a.y, b.y)) >
             2
         );
       }
       return (
-        Math.abs(o.a.y - a.y) < 7 &&
+        Math.abs(o.a.y - a.y) < 8 &&
         Math.min(Math.max(o.a.x, o.b.x), Math.max(a.x, b.x)) -
           Math.max(Math.min(o.a.x, o.b.x), Math.min(a.x, b.x)) >
           2
       );
     });
+  };
+
+  const countPathCrossings = (pts: Pt[], segs: Seg[]): number => {
+    let total = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      total += countSegCrossings(pts[i], pts[i + 1], segs);
+    }
+    return total;
+  };
+
+  const countPathOverlaps = (pts: Pt[], segs: Seg[]): number => {
+    let total = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      if (parallelOverlap(pts[i], pts[i + 1], segs)) total++;
+    }
+    return total;
+  };
+
+  const pathLength = (pts: Pt[]): number => {
+    let total = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      total +=
+        Math.abs(pts[i + 1].x - pts[i].x) + Math.abs(pts[i + 1].y - pts[i].y);
+    }
+    return total;
   };
 
   const lcaOf = (
@@ -1983,13 +2297,44 @@ function routeClearOfObstacles(root: ElkNode): void {
     return root.id;
   };
 
+  const addGapTracks = (tracks: number[], dense: boolean): number[] => {
+    const extra: number[] = [];
+    for (let i = 0; i < tracks.length - 1; i++) {
+      const a = tracks[i];
+      const b = tracks[i + 1];
+      const gap = b - a;
+      if (gap <= 28) continue;
+      const mid = (a + b) / 2;
+      extra.push(mid);
+      if (dense) {
+        if (gap > 52) extra.push(mid - 14, mid + 14);
+        if (gap > 96) extra.push(a + 14, b - 14);
+      }
+    }
+    return extra;
+  };
+
+  // Bound optional crossing cleanup by grid work, independently of machine
+  // speed. The primary collision repair pass always runs first.
+  let cleanupBudget = Infinity;
   const routeTrackGraph = (
     startStub: Pt,
     endStub: Pt,
     foreign: VisualObstacle[],
     margin: number,
-    clipBox?: AbsBox
+    clipBox: AbsBox | undefined,
+    activeSegs: Seg[],
+    srcSide?: Side,
+    tgtSide?: Side
   ): Pt[] | undefined => {
+    // Every incident step would intersect the obstacle. Retry with the
+    // smaller clearance before constructing and searching a doomed grid.
+    if (
+      pointBlocked(startStub, foreign, margin) ||
+      pointBlocked(endStub, foreign, margin)
+    ) {
+      return undefined;
+    }
     const rawXs = [
       startStub.x,
       endStub.x,
@@ -2022,19 +2367,25 @@ function routeClearOfObstacles(root: ElkNode): void {
             (v) => v >= clipBox.y - 0.5 && v <= clipBox.y + clipBox.h + 0.5
           )
         : vals;
-    const xs = mergeTracks(filterClipX(rawXs), [startStub.x, endStub.x]);
-    const ys = mergeTracks(filterClipY(rawYs), [startStub.y, endStub.y]);
-    // Add gap corridor midpoints between obstacle-adjacent tracks
-    const midXs: number[] = [];
-    for (let i = 0; i < xs.length - 1; i++) {
-      if (xs[i + 1] - xs[i] > 28) midXs.push((xs[i] + xs[i + 1]) / 2);
+    const clipRawX = filterClipX(rawXs);
+    const clipRawY = filterClipY(rawYs);
+    const pinX = [startStub.x, endStub.x];
+    const pinY = [startStub.y, endStub.y];
+    const xs = mergeTracks(clipRawX, pinX, 4);
+    const ys = mergeTracks(clipRawY, pinY, 4);
+    let gridX = mergeTracks([...xs, ...addGapTracks(xs, true)], pinX, 4);
+    let gridY = mergeTracks([...ys, ...addGapTracks(ys, true)], pinY, 4);
+    if (gridX.length * gridY.length > 9000) {
+      gridX = mergeTracks([...xs, ...addGapTracks(xs, false)], pinX, 4);
+      gridY = mergeTracks([...ys, ...addGapTracks(ys, false)], pinY, 4);
     }
-    const midYs: number[] = [];
-    for (let i = 0; i < ys.length - 1; i++) {
-      if (ys[i + 1] - ys[i] > 28) midYs.push((ys[i] + ys[i + 1]) / 2);
+    for (const spacing of [10, 18, 28, 42]) {
+      if (gridX.length * gridY.length <= 10000) break;
+      const cx = mergeTracks(clipRawX, pinX, spacing);
+      const cy = mergeTracks(clipRawY, pinY, spacing);
+      gridX = mergeTracks([...cx, ...addGapTracks(cx, false)], pinX, spacing);
+      gridY = mergeTracks([...cy, ...addGapTracks(cy, false)], pinY, spacing);
     }
-    const gridX = mergeTracks([...xs, ...midXs], [startStub.x, endStub.x]);
-    const gridY = mergeTracks([...ys, ...midYs], [startStub.y, endStub.y]);
 
     const sxi = gridX.findIndex((x) => Math.abs(x - startStub.x) < 0.5);
     const syi = gridY.findIndex((y) => Math.abs(y - startStub.y) < 0.5);
@@ -2044,7 +2395,105 @@ function routeClearOfObstacles(root: ElkNode): void {
 
     const nx = gridX.length;
     const ny = gridY.length;
-    if (nx * ny > 12000) return undefined;
+    if (nx * ny > 12500) return undefined;
+
+    // Pre-index active segments by orientation for O(1)-ish step checks
+    const hSegs: { y: number; x0: number; x1: number }[] = [];
+    const vSegs: { x: number; y0: number; y1: number }[] = [];
+    for (const o of activeSegs) {
+      if (Math.hypot(o.a.x - o.b.x, o.a.y - o.b.y) < 1) continue;
+      if (Math.abs(o.a.y - o.b.y) < 0.75) {
+        hSegs.push({
+          y: o.a.y,
+          x0: Math.min(o.a.x, o.b.x),
+          x1: Math.max(o.a.x, o.b.x),
+        });
+      } else if (Math.abs(o.a.x - o.b.x) < 0.75) {
+        vSegs.push({
+          x: o.a.x,
+          y0: Math.min(o.a.y, o.b.y),
+          y1: Math.max(o.a.y, o.b.y),
+        });
+      }
+    }
+    const hugBoxes = foreign.filter(
+      (b) => b.kind === 'container' || b.kind === 'header'
+    );
+    const stepCrossingCost = (
+      x0: number,
+      y0: number,
+      x1: number,
+      y1: number,
+      isHoriz: boolean
+    ): number => {
+      let c = 0;
+      if (isHoriz) {
+        const minX = Math.min(x0, x1) + 1.5;
+        const maxX = Math.max(x0, x1) - 1.5;
+        if (maxX > minX) {
+          for (const s of vSegs) {
+            if (
+              s.x >= minX &&
+              s.x <= maxX &&
+              y0 >= s.y0 + 1.5 &&
+              y0 <= s.y1 - 1.5
+            ) {
+              c++;
+            }
+          }
+        }
+      } else {
+        const minY = Math.min(y0, y1) + 1.5;
+        const maxY = Math.max(y0, y1) - 1.5;
+        if (maxY > minY) {
+          for (const s of hSegs) {
+            if (
+              s.y >= minY &&
+              s.y <= maxY &&
+              x0 >= s.x0 + 1.5 &&
+              x0 <= s.x1 - 1.5
+            ) {
+              c++;
+            }
+          }
+        }
+      }
+      return c * 260;
+    };
+    const stepOverlapCost = (
+      x0: number,
+      y0: number,
+      x1: number,
+      y1: number,
+      isHoriz: boolean
+    ): number => {
+      if (isHoriz) {
+        const minX = Math.min(x0, x1);
+        const maxX = Math.max(x0, x1);
+        if (maxX - minX < 1) return 0;
+        for (const s of hSegs) {
+          if (
+            Math.abs(s.y - y0) < 8 &&
+            Math.min(s.x1, maxX) - Math.max(s.x0, minX) > 2
+          ) {
+            return 340;
+          }
+        }
+      } else {
+        const minY = Math.min(y0, y1);
+        const maxY = Math.max(y0, y1);
+        if (maxY - minY < 1) return 0;
+        for (const s of vSegs) {
+          if (
+            Math.abs(s.x - x0) < 8 &&
+            Math.min(s.y1, maxY) - Math.max(s.y0, minY) > 2
+          ) {
+            return 340;
+          }
+        }
+      }
+      return 0;
+    };
 
     // 2 orientations per grid point: dir 0 = arrived horizontal, 1 = arrived vertical
     const totalStates = nx * ny * 2;
@@ -2055,7 +2504,13 @@ function routeClearOfObstacles(root: ElkNode): void {
     const stateId = (xi: number, yi: number, dir: number) =>
       ((yi * nx + xi) << 1) | dir;
 
-    // Simple binary min-heap for fast Dijkstra
+    // A* uses Manhattan distance as a lower bound. All other costs
+    // (bends, crossings and clearance) are nonnegative.
+    const remaining = (x: number, y: number) =>
+      Math.abs(gridX[x] - gridX[exi]) + Math.abs(gridY[y] - gridY[eyi]);
+    // Both arrival orientations and both travel directions share the same
+    // geometric cost. Index by the left/top cell and the step axis.
+    const stepCosts = new Float64Array(totalStates).fill(-1);
     const heapIdx: number[] = [];
     const heapCost: number[] = [];
     const push = (id: number, cost: number) => {
@@ -2096,10 +2551,18 @@ function routeClearOfObstacles(root: ElkNode): void {
 
     const s0 = stateId(sxi, syi, 0);
     const s1 = stateId(sxi, syi, 1);
-    dist[s0] = 0;
-    dist[s1] = 0;
-    push(s0, 0);
-    push(s1, 0);
+    if (srcSide === 'W' || srcSide === 'E') {
+      dist[s0] = 0;
+      push(s0, 0);
+    } else if (srcSide === 'N' || srcSide === 'S') {
+      dist[s1] = 0;
+      push(s1, 0);
+    } else {
+      dist[s0] = 0;
+      dist[s1] = 0;
+      push(s0, 0);
+      push(s1, 0);
+    }
 
     let bestGoal = -1;
     let bestGoalCost = Infinity;
@@ -2110,22 +2573,32 @@ function routeClearOfObstacles(root: ElkNode): void {
       [0, 1, 1],
       [0, -1, 1],
     ];
+    const desiredEndDir =
+      tgtSide === 'W' || tgtSide === 'E'
+        ? 0
+        : tgtSide === 'N' || tgtSide === 'S'
+          ? 1
+          : undefined;
 
     while (heapIdx.length > 0) {
+      if (--cleanupBudget < 0) return undefined;
       const u = pop();
       if (closed[u]) continue;
       closed[u] = 1;
       const uCost = dist[u];
-      if (uCost >= bestGoalCost) break;
 
       const uDir = u & 1;
       const cell = u >> 1;
       const xi = cell % nx;
       const yi = (cell / nx) | 0;
 
+      if (uCost + remaining(xi, yi) >= bestGoalCost) break;
       if (xi === exi && yi === eyi) {
-        if (uCost < bestGoalCost) {
-          bestGoalCost = uCost;
+        const endTurnPenalty =
+          desiredEndDir !== undefined && uDir !== desiredEndDir ? 45 : 0;
+        const total = uCost + endTurnPenalty;
+        if (total < bestGoalCost) {
+          bestGoalCost = total;
           bestGoal = u;
         }
         continue;
@@ -2134,29 +2607,39 @@ function routeClearOfObstacles(root: ElkNode): void {
       const pA = { x: gridX[xi], y: gridY[yi] };
 
       for (const [dx, dy, nDir] of dirs) {
+        if (xi === sxi && yi === syi) {
+          if (srcSide === 'E' && dx < 0) continue;
+          if (srcSide === 'W' && dx > 0) continue;
+          if (srcSide === 'S' && dy < 0) continue;
+          if (srcSide === 'N' && dy > 0) continue;
+        }
         const nxi = xi + dx;
         const nyi = yi + dy;
         if (nxi < 0 || nxi >= nx || nyi < 0 || nyi >= ny) continue;
-        const pB = { x: gridX[nxi], y: gridY[nyi] };
-
-        if (foreign.some((b) => hitsBox(pA, pB, b, margin))) continue;
-
-        const segLen = Math.abs(pB.x - pA.x) + Math.abs(pB.y - pA.y);
-        const bendCost = uDir !== nDir ? 45 : 0;
-        const overlapCost = parallelOverlap(pA, pB) ? 250 : 0;
-        const containerHugCost = foreign.some(
-          (b) =>
-            (b.kind === 'container' || b.kind === 'header') &&
-            hitsBox(pA, pB, b, 15)
-        )
-          ? 24
-          : 0;
-        const alt = uCost + segLen + bendCost + overlapCost + containerHugCost;
         const v = stateId(nxi, nyi, nDir);
+        if (closed[v]) continue;
+        const key = stateId(Math.min(xi, nxi), Math.min(yi, nyi), nDir);
+        let cost = stepCosts[key];
+        if (cost < 0) {
+          const pB = { x: gridX[nxi], y: gridY[nyi] };
+          if (foreign.some((b) => hitsBox(pA, pB, b, margin))) {
+            stepCosts[key] = Infinity;
+            continue;
+          }
+          const horizontal = nDir === 0;
+          cost =
+            Math.abs(pB.x - pA.x) +
+            Math.abs(pB.y - pA.y) +
+            stepCrossingCost(pA.x, pA.y, pB.x, pB.y, horizontal) +
+            stepOverlapCost(pA.x, pA.y, pB.x, pB.y, horizontal) +
+            (hugBoxes.some((b) => hitsBox(pA, pB, b, 15)) ? 24 : 0);
+          stepCosts[key] = cost;
+        }
+        const alt = uCost + cost + (uDir !== nDir ? 45 : 0);
         if (alt < dist[v]) {
           dist[v] = alt;
           prev[v] = u;
-          push(v, alt);
+          push(v, alt + remaining(nxi, nyi));
         }
       }
     }
@@ -2199,7 +2682,6 @@ function routeClearOfObstacles(root: ElkNode): void {
     return pts;
   };
 
-  // First pass: index already-clean routes into routedSegs so re-routed edges avoid them
   interface PendingEdge {
     section: ElkEdgeSection;
     origin: Pt;
@@ -2208,19 +2690,55 @@ function routeClearOfObstacles(root: ElkNode): void {
     endpointSelfObstacles: VisualObstacle[];
     srcSide: Side | undefined;
     tgtSide: Side | undefined;
+    hasExplicitSrcSide: boolean;
+    hasExplicitTgtSide: boolean;
     srcId: string | undefined;
     tgtId: string | undefined;
     edge: ElkEdge;
     hits: number;
   }
+  const allItems: PendingEdge[] = [];
+  const segMap = new Map<PendingEdge, Seg[]>();
+
+  const toSegs = (pts: Pt[]): Seg[] => {
+    const out: Seg[] = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      out.push({ a: pts[i], b: pts[i + 1] });
+    }
+    return out;
+  };
+
+  const getActiveSegs = (exclude?: PendingEdge): Seg[] => {
+    const out: Seg[] = [];
+    for (const [item, segs] of segMap) {
+      if (item === exclude) continue;
+      for (const s of segs) out.push(s);
+    }
+    return out;
+  };
+
+  const setItemPts = (item: PendingEdge, pts: Pt[]) => {
+    item.pts = pts;
+    segMap.set(item, toSegs(pts));
+    const local = pts.map((p) => ({
+      x: p.x - item.origin.x,
+      y: p.y - item.origin.y,
+    }));
+    item.section.startPoint = local[0];
+    item.section.endPoint = local[local.length - 1];
+    item.section.bendPoints = local.slice(1, -1);
+  };
+
   const rerouteQueue: PendingEdge[] = [];
 
   walk(root, (n) => {
     (n.edges ?? []).forEach((edge: ElkEdge) => {
       if (isLayoutOnlyEdge(edge)) return;
       const origin = abs.get(edge.container ?? n.id) ?? { x: 0, y: 0 };
-      const srcId = owner(edge.sources?.[0]);
-      const tgtId = owner(edge.targets?.[0]);
+      const srcRef = edge.sources?.[0];
+      const tgtRef = edge.targets?.[0];
+      const srcId = owner(srcRef);
+      const tgtId = owner(tgtRef);
       const related = new Set([...lineage(srcId), ...lineage(tgtId)]);
 
       const foreign = obstacles.filter((obs) => {
@@ -2242,6 +2760,14 @@ function routeClearOfObstacles(root: ElkNode): void {
           obs.kind === 'leaf' &&
           (obs.ownerId === srcId || obs.ownerId === tgtId)
       );
+      const hasExplicitSrcSide = Boolean(
+        edge.properties?.sideHintSource ||
+        (srcRef && portSideMap.get(srcRef)?.side)
+      );
+      const hasExplicitTgtSide = Boolean(
+        edge.properties?.sideHintTarget ||
+        (tgtRef && portSideMap.get(tgtRef)?.side)
+      );
 
       edge.sections?.forEach((section) => {
         const pts = [
@@ -2249,18 +2775,42 @@ function routeClearOfObstacles(root: ElkNode): void {
           ...(section.bendPoints ?? []),
           section.endPoint,
         ].map((p) => ({ x: p.x + origin.x, y: p.y + origin.y }));
-        const srcSide = inferSide(
+        const flipSide = (s: Side | undefined): Side | undefined =>
+          s === 'W'
+            ? 'E'
+            : s === 'E'
+              ? 'W'
+              : s === 'N'
+                ? 'S'
+                : s === 'S'
+                  ? 'N'
+                  : undefined;
+        const srcParentOfTgt = Boolean(
+          srcId && tgtId && lineage(tgtId).has(srcId)
+        );
+        const tgtParentOfSrc = Boolean(
+          srcId && tgtId && lineage(srcId).has(tgtId)
+        );
+        const rawSrcSide = inferSide(
           pts[0],
           srcId,
           edge.properties?.sideHintSource,
-          edge.sources?.[0]
+          srcRef
         );
-        const tgtSide = inferSide(
+        const rawTgtSide = inferSide(
           pts[pts.length - 1],
           tgtId,
           edge.properties?.sideHintTarget,
-          edge.targets?.[0]
+          tgtRef
         );
+        const srcSide =
+          srcParentOfTgt && !hasExplicitSrcSide
+            ? flipSide(rawSrcSide)
+            : rawSrcSide;
+        const tgtSide =
+          tgtParentOfSrc && !hasExplicitTgtSide
+            ? flipSide(rawTgtSide)
+            : rawTgtSide;
         const hits = countCollisions(
           pts,
           foreign,
@@ -2268,68 +2818,82 @@ function routeClearOfObstacles(root: ElkNode): void {
           srcSide,
           tgtSide
         );
+        const item: PendingEdge = {
+          section,
+          origin,
+          pts,
+          foreign,
+          endpointSelfObstacles,
+          srcSide,
+          tgtSide,
+          hasExplicitSrcSide,
+          hasExplicitTgtSide,
+          srcId,
+          tgtId,
+          edge,
+          hits,
+        };
+        allItems.push(item);
         if (hits === 0) {
-          recordSegs(pts);
+          segMap.set(item, toSegs(pts));
         } else {
-          rerouteQueue.push({
-            section,
-            origin,
-            pts,
-            foreign,
-            endpointSelfObstacles,
-            srcSide,
-            tgtSide,
-            srcId,
-            tgtId,
-            edge,
-            hits,
-          });
+          rerouteQueue.push(item);
         }
       });
     });
   });
 
-  // Second pass: re-route every colliding edge cleanly around obstacles
-  for (const item of rerouteQueue) {
-    const {
-      section,
-      origin,
-      pts,
-      foreign,
-      endpointSelfObstacles,
-      srcSide,
-      tgtSide,
-      srcId,
-      tgtId,
-      hits,
-    } = item;
-    const startPt = pts[0];
-    const endPt = pts[pts.length - 1];
-    const startStub = computeStub(startPt, srcSide, foreign);
-    const endStub = computeStub(endPt, tgtSide, foreign);
+  const clipBoxFor = (
+    srcId: string | undefined,
+    tgtId: string | undefined
+  ): AbsBox | undefined => {
+    const lca = lcaOf(srcId, tgtId);
+    if (!lca || lca === root.id) return undefined;
+    const cNode = nodes.get(lca);
+    const cPos = abs.get(lca);
+    if (!cNode || !cPos) return undefined;
+    const pad = innerPadding(cNode, false);
+    const header = containerHeaderBounds(cNode, cPos, cNode.width ?? 0, root);
+    const isCornerIcon =
+      cNode.properties?.containerStyle === 'corner-icon' ||
+      (cNode.properties?.containerStyle === undefined &&
+        root.properties?.theme !== 'dotted');
+    const topPad = isCornerIcon && header ? Math.min(pad.top, 28) : pad.top;
+    const bottomPad = isCornerIcon ? Math.min(pad.bottom, 10) : pad.bottom;
+    return {
+      x: cPos.x + 8,
+      y: cPos.y + topPad,
+      w: Math.max(0, (cNode.width ?? 0) - 16),
+      h: Math.max(0, (cNode.height ?? 0) - topPad - bottomPad),
+    };
+  };
+
+  const tryRouteCandidate = (
+    item: PendingEdge,
+    startPt: Pt,
+    endPt: Pt,
+    srcSide: Side | undefined,
+    tgtSide: Side | undefined,
+    activeSegs: Seg[],
+    fastPass = false
+  ): Pt[] | undefined => {
+    const startStub = computeStub(startPt, srcSide, item.foreign);
+    const endStub = computeStub(endPt, tgtSide, item.foreign);
+    if (
+      fastPass &&
+      (pointBlocked(startStub, item.foreign, 4) ||
+        pointBlocked(endStub, item.foreign, 4))
+    ) {
+      return undefined;
+    }
     const midObstacles = [
-      ...foreign,
-      ...endpointSelfObstacles.filter(
+      ...item.foreign,
+      ...item.endpointSelfObstacles.filter(
         (b) =>
           !pointBlocked(startStub, [b], 2) && !pointBlocked(endStub, [b], 2)
       ),
     ];
-    const lca = lcaOf(srcId, tgtId);
-    let clipBox: AbsBox | undefined;
-    if (lca && lca !== root.id) {
-      const cNode = nodes.get(lca);
-      const cPos = abs.get(lca);
-      if (cNode && cPos) {
-        const pad = innerPadding(cNode, false);
-        clipBox = {
-          x: cPos.x + 8,
-          y: cPos.y + pad.top,
-          w: Math.max(0, (cNode.width ?? 0) - 16),
-          h: Math.max(0, (cNode.height ?? 0) - pad.top - pad.bottom),
-        };
-      }
-    }
-
+    const clipBox = clipBoxFor(item.srcId, item.tgtId);
     const desiredMargin = item.edge.labels?.length ? 15 : 12;
     const midPath =
       routeTrackGraph(
@@ -2337,41 +2901,402 @@ function routeClearOfObstacles(root: ElkNode): void {
         endStub,
         midObstacles,
         desiredMargin,
-        clipBox
-      ) ??
-      routeTrackGraph(startStub, endStub, midObstacles, 5, clipBox) ??
-      routeTrackGraph(startStub, endStub, midObstacles, 1, clipBox) ??
-      routeTrackGraph(startStub, endStub, foreign, 5, clipBox) ??
-      routeTrackGraph(startStub, endStub, foreign, 1, clipBox);
-
-    if (midPath && midPath.length >= 2) {
-      const candidate = simplify([
-        startPt,
-        startStub,
-        ...midPath,
-        endStub,
-        endPt,
-      ]);
-      const newHits = countCollisions(
-        candidate,
-        foreign,
-        endpointSelfObstacles,
+        clipBox,
+        activeSegs,
         srcSide,
         tgtSide
+      ) ??
+      routeTrackGraph(
+        startStub,
+        endStub,
+        midObstacles,
+        5,
+        clipBox,
+        activeSegs,
+        srcSide,
+        tgtSide
+      ) ??
+      (fastPass
+        ? undefined
+        : (routeTrackGraph(
+            startStub,
+            endStub,
+            midObstacles,
+            1,
+            clipBox,
+            activeSegs,
+            srcSide,
+            tgtSide
+          ) ??
+          routeTrackGraph(
+            startStub,
+            endStub,
+            item.foreign,
+            5,
+            clipBox,
+            activeSegs,
+            srcSide,
+            tgtSide
+          ) ??
+          routeTrackGraph(
+            startStub,
+            endStub,
+            item.foreign,
+            1,
+            clipBox,
+            activeSegs,
+            srcSide,
+            tgtSide
+          )));
+    if (!midPath || midPath.length < 2) return undefined;
+    return simplify([startPt, startStub, ...midPath, endStub, endPt]);
+  };
+
+  const scoreRoute = (
+    pts: Pt[],
+    item: PendingEdge,
+    srcSide: Side | undefined,
+    tgtSide: Side | undefined,
+    otherSegs: Seg[]
+  ) => {
+    const hits = countCollisions(
+      pts,
+      item.foreign,
+      item.endpointSelfObstacles,
+      srcSide,
+      tgtSide
+    );
+    const crossings = countPathCrossings(pts, otherSegs);
+    const overlaps = countPathOverlaps(pts, otherSegs);
+    const bends = Math.max(0, pts.length - 2);
+    const len = pathLength(pts);
+    return {
+      hits,
+      crossings,
+      overlaps,
+      score:
+        hits * 10000 +
+        crossings * 260 +
+        overlaps * 340 +
+        bends * 35 +
+        len * 0.25,
+    };
+  };
+
+  // Second pass: re-route every colliding edge cleanly around obstacles (short edges first)
+  rerouteQueue.sort((a, b) => {
+    const da = Math.hypot(
+      a.pts[a.pts.length - 1].x - a.pts[0].x,
+      a.pts[a.pts.length - 1].y - a.pts[0].y
+    );
+    const db = Math.hypot(
+      b.pts[b.pts.length - 1].x - b.pts[0].x,
+      b.pts[b.pts.length - 1].y - b.pts[0].y
+    );
+    return da - db;
+  });
+
+  for (const item of rerouteQueue) {
+    const activeSegs = getActiveSegs(item);
+    const candidate = tryRouteCandidate(
+      item,
+      item.pts[0],
+      item.pts[item.pts.length - 1],
+      item.srcSide,
+      item.tgtSide,
+      activeSegs
+    );
+    if (candidate) {
+      const newHits = countCollisions(
+        candidate,
+        item.foreign,
+        item.endpointSelfObstacles,
+        item.srcSide,
+        item.tgtSide
       );
-      if (newHits < hits) {
-        const local = candidate.map((p) => ({
-          x: p.x - origin.x,
-          y: p.y - origin.y,
-        }));
-        section.startPoint = local[0];
-        section.endPoint = local[local.length - 1];
-        section.bendPoints = local.slice(1, -1);
-        recordSegs(candidate);
+      if (newHits < item.hits) {
+        item.hits = newHits;
+        setItemPts(item, candidate);
         continue;
       }
     }
-    recordSegs(pts);
+    segMap.set(item, toSegs(item.pts));
+  }
+
+  // Helper: propose alternative clean endpoint attachments when an edge still has crossings
+  const sideAttachmentCandidates = (
+    nodeId: string,
+    side: Side,
+    hasArrow: boolean,
+    otherPt: Pt
+  ): Pt[] => {
+    const n = nodes.get(nodeId);
+    const p = abs.get(nodeId);
+    if (!n || !p) return [];
+    const w = n.width ?? 0;
+    const h = n.height ?? 0;
+    const leaf = isIconNode(n);
+    if (leaf) {
+      const bandH = Math.min(iconBandH, h - ICON_BAND_TOP);
+      const midY = p.y + ICON_BAND_TOP + bandH / 2;
+      const midX = p.x + w / 2;
+      if (side === 'W' || side === 'E') {
+        const x = side === 'W' ? p.x : p.x + w;
+        const minY = p.y + ICON_BAND_TOP + 10;
+        const maxY = p.y + ICON_BAND_TOP + bandH - 10;
+        return [0, 16, -16, 32, -32]
+          .map((d) => Math.min(Math.max(midY + d, minY), maxY))
+          .map((y) => ({ x, y }));
+      }
+      const y =
+        side === 'N'
+          ? p.y + ICON_BAND_TOP
+          : hasArrow && h > ICON_BAND_TOP + iconBandH + 4
+            ? p.y + h
+            : p.y + ICON_BAND_TOP + bandH;
+      const minX = p.x + 12;
+      const maxX = p.x + w - 12;
+      return [0, 16, -16, 32, -32]
+        .map((d) => Math.min(Math.max(midX + d, minX), maxX))
+        .map((x) => ({ x, y }));
+    }
+    const header = containerHeaderBounds(n, p, w, root);
+    const clampX = Math.min(Math.max(otherPt.x, p.x + 28), p.x + w - 28);
+    const clampY = Math.min(
+      Math.max(otherPt.y, p.y + (header ? 38 : 24)),
+      p.y + h - 24
+    );
+    if (side === 'W') return [{ x: p.x, y: clampY }];
+    if (side === 'E') return [{ x: p.x + w, y: clampY }];
+    if (side === 'N') {
+      const minX = header
+        ? Math.min(p.x + w - 28, header.x + header.w + 16)
+        : p.x + 28;
+      return [{ x: Math.max(clampX, minX), y: p.y }];
+    }
+    return [{ x: clampX, y: p.y + h }];
+  };
+
+  const portBusyOnSide = (
+    excludeItem: PendingEdge,
+    nodeId: string,
+    side: Side,
+    pt: Pt
+  ): boolean =>
+    allItems.some((other) => {
+      if (other === excludeItem) return false;
+      const checkEnd = (id: string | undefined, s: Side | undefined, p: Pt) =>
+        id === nodeId &&
+        s === side &&
+        Math.hypot(p.x - pt.x, p.y - pt.y) < MIN_EDGE_GAP - 1;
+      return (
+        checkEnd(other.srcId, other.srcSide, other.pts[0]) ||
+        checkEnd(other.tgtId, other.tgtSide, other.pts[other.pts.length - 1])
+      );
+    });
+
+  // Third pass: rip-up and reroute any edge with crossings or parallel overlaps
+  if (allItems.length >= 80) cleanupBudget = 500_000;
+  for (let sweep = 0; sweep < 2 && cleanupBudget > 0; sweep++) {
+    const dirty: {
+      item: PendingEdge;
+      evalRes: ReturnType<typeof scoreRoute>;
+    }[] = [];
+    for (const item of allItems) {
+      const otherSegs = getActiveSegs(item);
+      const evalRes = scoreRoute(
+        item.pts,
+        item,
+        item.srcSide,
+        item.tgtSide,
+        otherSegs
+      );
+      if (evalRes.hits > 0 || evalRes.crossings > 0 || evalRes.overlaps > 0) {
+        dirty.push({ item, evalRes });
+      }
+    }
+    if (dirty.length === 0) break;
+
+    dirty.sort(
+      (a, b) =>
+        b.evalRes.hits - a.evalRes.hits ||
+        b.evalRes.crossings * 1000 +
+          b.evalRes.overlaps * 400 +
+          pathLength(b.item.pts) -
+          (a.evalRes.crossings * 1000 +
+            a.evalRes.overlaps * 400 +
+            pathLength(a.item.pts))
+    );
+
+    let improvedAny = false;
+    for (const { item } of dirty) {
+      if (cleanupBudget <= 0) break;
+      const otherSegs = getActiveSegs(item);
+      const curEval = scoreRoute(
+        item.pts,
+        item,
+        item.srcSide,
+        item.tgtSide,
+        otherSegs
+      );
+      if (!curEval.hits && !curEval.crossings && !curEval.overlaps) continue;
+
+      let bestPts = item.pts;
+      let bestSrcSide = item.srcSide;
+      let bestTgtSide = item.tgtSide;
+      let bestEval = curEval;
+
+      const curStart = item.pts[0];
+      const curEnd = item.pts[item.pts.length - 1];
+      const sameSidesCand = tryRouteCandidate(
+        item,
+        curStart,
+        curEnd,
+        item.srcSide,
+        item.tgtSide,
+        otherSegs,
+        true
+      );
+      if (sameSidesCand) {
+        const candEval = scoreRoute(
+          sameSidesCand,
+          item,
+          item.srcSide,
+          item.tgtSide,
+          otherSegs
+        );
+        if (
+          candEval.hits <= bestEval.hits &&
+          candEval.score < bestEval.score - 5
+        ) {
+          bestPts = sameSidesCand;
+          bestEval = candEval;
+        }
+      }
+
+      // If still crossing and an endpoint has no explicit side hint, try clean alternate sides
+      const isParentChild = Boolean(
+        item.srcId &&
+        item.tgtId &&
+        (lineage(item.tgtId).has(item.srcId) ||
+          lineage(item.srcId).has(item.tgtId))
+      );
+      if (
+        (bestEval.hits > 0 ||
+          (bestEval.crossings > 0 && item.pts.length >= 3)) &&
+        !isParentChild
+      ) {
+        const bidir = Boolean(item.edge.properties?.bidirectional);
+        const sideOpts: {
+          sSide: Side | undefined;
+          sPt: Pt;
+          tSide: Side | undefined;
+          tPt: Pt;
+        }[] = [];
+
+        if (!item.hasExplicitSrcSide && item.srcId) {
+          for (const altSide of ['N', 'S', 'E', 'W'] as Side[]) {
+            if (altSide === item.srcSide) continue;
+            const altPt = sideAttachmentCandidates(
+              item.srcId,
+              altSide,
+              bidir,
+              curEnd
+            ).find((pt) => !portBusyOnSide(item, item.srcId!, altSide, pt));
+            if (!altPt) continue;
+            sideOpts.push({
+              sSide: altSide,
+              sPt: altPt,
+              tSide: item.tgtSide,
+              tPt: curEnd,
+            });
+          }
+        }
+        if (!item.hasExplicitTgtSide && item.tgtId) {
+          for (const altSide of ['N', 'S', 'E', 'W'] as Side[]) {
+            if (altSide === item.tgtSide) continue;
+            const altPt = sideAttachmentCandidates(
+              item.tgtId,
+              altSide,
+              true,
+              curStart
+            ).find((pt) => !portBusyOnSide(item, item.tgtId!, altSide, pt));
+            if (!altPt) continue;
+            sideOpts.push({
+              sSide: item.srcSide,
+              sPt: curStart,
+              tSide: altSide,
+              tPt: altPt,
+            });
+          }
+        }
+
+        // Both stubs may be blocked. Only try pairs after the cheaper
+        // single-end changes, and stop once the route clears the obstacles.
+        const singleEnds = sideOpts.length;
+        if (bestEval.hits > 0) {
+          const sources = sideOpts.filter((o) => o.sPt !== curStart);
+          const targets = sideOpts.filter((o) => o.tPt !== curEnd);
+          for (const source of sources) {
+            for (const target of targets) {
+              sideOpts.push({
+                ...source,
+                tPt: target.tPt,
+                tSide: target.tSide,
+              });
+            }
+          }
+        }
+        for (const [index, opt] of sideOpts.entries()) {
+          if (cleanupBudget <= 0 || (index >= singleEnds && !bestEval.hits))
+            break;
+          const cand = tryRouteCandidate(
+            item,
+            opt.sPt,
+            opt.tPt,
+            opt.sSide,
+            opt.tSide,
+            otherSegs,
+            bestEval.hits === 0
+          );
+          if (!cand) continue;
+          const candEval = scoreRoute(
+            cand,
+            item,
+            opt.sSide,
+            opt.tSide,
+            otherSegs
+          );
+          if (
+            candEval.hits < bestEval.hits ||
+            (candEval.hits === bestEval.hits &&
+              (candEval.crossings < bestEval.crossings ||
+                (candEval.crossings === bestEval.crossings &&
+                  candEval.score < bestEval.score - 20)))
+          ) {
+            bestPts = cand;
+            bestSrcSide = opt.sSide;
+            bestTgtSide = opt.tSide;
+            bestEval = candEval;
+          }
+        }
+      }
+
+      if (bestPts !== item.pts) {
+        item.srcSide = bestSrcSide;
+        item.tgtSide = bestTgtSide;
+        item.hits = bestEval.hits;
+        setItemPts(item, bestPts);
+        improvedAny = true;
+      }
+    }
+    if (!improvedAny) break;
+  }
+  const unresolved = allItems.filter((item) => item.hits > 0);
+  if (unresolved.length) {
+    warnings.push(
+      `[layout] ${unresolved.length} route(s) have clearance conflicts, including "${unresolved[0].edge.id}".`
+    );
   }
 }
 
@@ -2544,7 +3469,16 @@ function equalizeSiblingContainerCrossSizes(root: ElkNode): boolean {
   let changed = false;
   const visit = (node: ElkNode) => {
     node.children?.forEach(visit);
+    const isRoot = node === root;
+    if (isRoot) return;
     const arrangement = node.properties?.arrangement;
+    const nodeCss = String(node.properties?.cssClass ?? '');
+    if (
+      !arrangement &&
+      /\b(aws-cloud|gcp-region|azure-subscription)\b/.test(nodeCss)
+    ) {
+      return;
+    }
     const mainAxis =
       arrangement?.mainAxis ??
       node.properties?.mainAxis ??
@@ -2558,49 +3492,103 @@ function equalizeSiblingContainerCrossSizes(root: ElkNode): boolean {
         (k.children?.length ?? 0) > 0 &&
         !k.properties?.explicitSize
     );
-    if (mainAxis !== 'horizontal' || kids.length < 2) return;
+    if (kids.length < 2) return;
 
-    // Group containers that share the same horizontal band (overlapping Y)
-    const rows: ElkNode[][] = [];
-    for (const k of [...kids].sort((a, b) => (a.y ?? 0) - (b.y ?? 0))) {
-      const ky0 = k.y ?? 0;
-      const ky1 = ky0 + (k.height ?? 0);
-      const row = rows.find((r) =>
+    const horizontal = mainAxis === 'horizontal';
+    const crossPos = (k: ElkNode) => (horizontal ? k.y : k.x) ?? 0;
+    const crossLen = (k: ElkNode) => (horizontal ? k.height : k.width) ?? 0;
+    const setCrossPos = (k: ElkNode, v: number) => {
+      if (horizontal) k.y = v;
+      else k.x = v;
+    };
+    const setCrossLen = (k: ElkNode, v: number) => {
+      if (horizontal) k.height = v;
+      else k.width = v;
+    };
+
+    // Group containers that share the same cross-axis band (overlapping Y for
+    // horizontal flow rows, overlapping X for vertical flow columns)
+    const bands: ElkNode[][] = [];
+    for (const k of [...kids].sort((a, b) => crossPos(a) - crossPos(b))) {
+      const k0 = crossPos(k);
+      const k1 = k0 + crossLen(k);
+      const band = bands.find((r) =>
         r.some((m) => {
-          const my0 = m.y ?? 0;
-          const my1 = my0 + (m.height ?? 0);
-          return ky0 < my1 && my0 < ky1;
+          const m0 = crossPos(m);
+          const m1 = m0 + crossLen(m);
+          return k0 < m1 && m0 < k1;
         })
       );
-      if (row) row.push(k);
-      else rows.push([k]);
+      if (band) band.push(k);
+      else bands.push([k]);
     }
 
-    for (const row of rows) {
-      if (row.length < 2) continue;
-      const tallest = row.reduce((best, c) =>
-        (c.height ?? 0) > (best.height ?? 0) ? c : best
+    for (const band of bands) {
+      if (band.length < 2) continue;
+      const largest = band.reduce((best, c) =>
+        crossLen(c) > crossLen(best) ? c : best
       );
-      const maxH = tallest.height ?? 0;
-      const anchorY = tallest.y ?? 0;
-      for (const c of row) {
-        const curH = c.height ?? 0;
-        const maxAllowed = c.properties?.maxSize?.height;
-        const targetH =
-          maxAllowed !== undefined ? Math.min(maxH, maxAllowed) : maxH;
-        if (targetH > curH + 0.5) {
-          c.height = targetH;
-          c.y = anchorY;
+      const maxLen = crossLen(largest);
+      const anchor = crossPos(largest);
+      for (const c of band) {
+        const curLen = crossLen(c);
+        const maxAllowed = horizontal
+          ? c.properties?.maxSize?.height
+          : c.properties?.maxSize?.width;
+        const targetLen =
+          maxAllowed !== undefined ? Math.min(maxLen, maxAllowed) : maxLen;
+        if (
+          !c.properties?.arrangement &&
+          curLen > 0 &&
+          targetLen > curLen * 2.5
+        ) {
+          continue;
+        }
+        if (targetLen > curLen + 0.5) {
+          setCrossLen(c, targetLen);
+          setCrossPos(c, anchor);
+          const align = c.properties?.arrangement?.align;
+          const cKids = (c.children ?? []).filter((k) =>
+            horizontal ? k.y !== undefined : k.x !== undefined
+          );
+          if (cKids.length > 0 && align !== 'start' && align !== 'end') {
+            const cPad = innerPadding(c, false);
+            const minK = Math.min(...cKids.map(crossPos));
+            const maxKb = Math.max(
+              ...cKids.map((k) => crossPos(k) + crossLen(k))
+            );
+            const contentLen = maxKb - minK;
+            const availLen = Math.max(
+              contentLen,
+              targetLen -
+                (horizontal ? cPad.top + cPad.bottom : cPad.left + cPad.right)
+            );
+            const delta =
+              (horizontal ? cPad.top : cPad.left) +
+              (availLen - contentLen) / 2 -
+              minK;
+            if (Math.abs(delta) > 0.5) {
+              cKids.forEach((k) => {
+                setCrossPos(k, crossPos(k) + delta);
+              });
+            }
+          }
           changed = true;
         }
       }
-      const maxRowBottom = Math.max(
-        ...row.map((c) => (c.y ?? 0) + (c.height ?? 0))
+      const maxBandEnd = Math.max(
+        ...band.map((c) => crossPos(c) + crossLen(c))
       );
-      const minNeededParentH =
-        maxRowBottom + (arrangement?.padding.bottom ?? 0);
-      if (node.height !== undefined && minNeededParentH > node.height + 0.5) {
-        node.height = minNeededParentH;
+      const parentTailPad = horizontal
+        ? (arrangement?.padding.bottom ?? 0)
+        : (arrangement?.padding.right ?? 0);
+      const minNeededParent = maxBandEnd + parentTailPad;
+      const curParentLen = crossLen(node);
+      if (
+        (horizontal ? node.height : node.width) !== undefined &&
+        minNeededParent > curParentLen + 0.5
+      ) {
+        setCrossLen(node, minNeededParent);
         changed = true;
       }
     }
@@ -2614,7 +3602,7 @@ function equalizeSiblingContainerCrossSizes(root: ElkNode): boolean {
  * containers and on the root canvas) while preserving edge-label readability,
  * branch clearance, and container header minimum widths. Runs for clean theme.
  */
-function compactHorizontalSpacing(root: ElkNode): boolean {
+function compactLayoutSpacing(root: ElkNode, compact: boolean): boolean {
   if (root.properties?.theme === 'dotted') return false;
 
   const pre = absolutePositions(root);
@@ -2648,31 +3636,36 @@ function compactHorizontalSpacing(root: ElkNode): boolean {
     tgt: string;
     labelW: number;
     hasSideHint: boolean;
+    xDiff: number;
     yDiff: number;
   }
   const labelPx = root.properties?.labelSize ?? 12;
   const edges: EdgeInfo[] = [];
   walk(root, (n) => {
-    (n.edges ?? []).forEach((e) => {
-      if (isLayoutOnlyEdge(e)) return;
-      const src = owner(e.sources?.[0]);
-      const tgt = owner(e.targets?.[0]);
-      if (!src || !tgt) return;
-      const lbl = e.labels?.[0]?.text?.trim() ?? '';
-      const labelW = lbl ? lbl.length * (labelPx * 0.56) + 18 : 0;
-      const sPos = pre.get(src);
-      const tPos = pre.get(tgt);
-      const yDiff = sPos && tPos ? Math.abs(sPos.y - tPos.y) : 0;
-      edges.push({
-        src,
-        tgt,
-        labelW,
-        hasSideHint: Boolean(
-          e.properties?.sideHintSource || e.properties?.sideHintTarget
-        ),
-        yDiff,
-      });
-    });
+    [...(n.edges ?? []), ...(n.properties?.deferredEdges ?? [])].forEach(
+      (e) => {
+        if (isLayoutOnlyEdge(e)) return;
+        const src = owner(e.sources?.[0]);
+        const tgt = owner(e.targets?.[0]);
+        if (!src || !tgt) return;
+        const lbl = e.labels?.[0]?.text?.trim() ?? '';
+        const labelW = lbl ? lbl.length * (labelPx * 0.56) + 18 : 0;
+        const sPos = pre.get(src);
+        const tPos = pre.get(tgt);
+        const xDiff = sPos && tPos ? Math.abs(sPos.x - tPos.x) : 0;
+        const yDiff = sPos && tPos ? Math.abs(sPos.y - tPos.y) : 0;
+        edges.push({
+          src,
+          tgt,
+          labelW,
+          hasSideHint: Boolean(
+            e.properties?.sideHintSource || e.properties?.sideHintTarget
+          ),
+          xDiff,
+          yDiff,
+        });
+      }
+    );
   });
 
   const rootBounds = () => {
@@ -2694,16 +3687,242 @@ function compactHorizontalSpacing(root: ElkNode): boolean {
     const kids = (container.children ?? []).filter(
       (c) => c.properties?.type !== LAYOUT_LINE_TYPE
     );
-    if (kids.length < 2) return;
+    if (kids.length === 0) return;
 
     const isRoot = container === root;
     const arr = container.properties?.arrangement;
-    if (isRoot) {
-      const dir = container.layoutOptions?.['elk.direction'];
-      if (dir === 'DOWN' || dir === 'UP') return;
-    } else {
-      if (!arr || arr.mainAxis !== 'horizontal') return;
-      if (arr.justify && arr.justify !== 'start') return;
+    const dir = container.layoutOptions?.['elk.direction'];
+    const mainAxis =
+      arr?.mainAxis ??
+      container.properties?.mainAxis ??
+      (dir === 'DOWN' || dir === 'UP' ? 'vertical' : 'horizontal');
+    if (!isRoot) {
+      if (!arr && root.properties?.theme !== 'default') return;
+      if (arr?.justify && arr.justify !== 'start') return;
+    }
+
+    // The regular pass tightens the flow axis. In the compact candidate,
+    // also remove empty strips across it, keeping space for edge channels.
+    if (
+      compact &&
+      !arr &&
+      !container.properties?.preserveOrder &&
+      !container.properties?.stackAxis &&
+      !container.properties?.explicitSize &&
+      kids.length === container.children?.length
+    ) {
+      const horizontal = mainAxis === 'vertical';
+      const axis = horizontal ? 'x' : 'y';
+      const extent = horizontal ? 'width' : 'height';
+      const gap = Math.max(
+        horizontal ? 104 : 80,
+        (horizontal
+          ? container.properties?.declaredGapX
+          : container.properties?.declaredGapY) ?? 0
+      );
+      let end = -Infinity;
+      let shift = 0;
+      const sorted = [...kids].sort((a, b) => (a[axis] ?? 0) - (b[axis] ?? 0));
+      for (const kid of sorted) {
+        const pos = kid[axis] ?? 0;
+        if (Number.isFinite(end)) shift += Math.max(0, pos - end - gap);
+        end = Math.max(end, pos + (kid[extent] ?? 0));
+        if (shift > 0) {
+          kid[axis] = pos - shift;
+          anyMoved = true;
+        }
+      }
+    }
+
+    const fitDefaultWrapperBounds = () => {
+      if (isRoot || arr || root.properties?.theme !== 'default') return;
+      const allKids = container.children ?? [];
+      if (allKids.length === 0) return;
+      const padTop = innerPadding(container, false).top;
+      const elkRightMatch = /right=(-?[0-9.]+)/.exec(
+        container.layoutOptions?.['elk.padding'] ?? ''
+      );
+      const elkBottomMatch = /bottom=(-?[0-9.]+)/.exec(
+        container.layoutOptions?.['elk.padding'] ?? ''
+      );
+      const elkLeftMatch = /left=(-?[0-9.]+)/.exec(
+        container.layoutOptions?.['elk.padding'] ?? ''
+      );
+      const padLeft = elkLeftMatch ? Number(elkLeftMatch[1]) : 30;
+      const padRight = elkRightMatch ? Number(elkRightMatch[1]) : 30;
+      const padBottom = elkBottomMatch ? Number(elkBottomMatch[1]) : 30;
+
+      const minX = Math.min(...allKids.map((k) => k.x ?? 0));
+      const minY = Math.min(...allKids.map((k) => k.y ?? 0));
+      if (minX > padLeft + 24) {
+        const dx = Math.round(minX - padLeft);
+        allKids.forEach((k) => {
+          k.x = Math.round((k.x ?? 0) - dx);
+        });
+        anyMoved = true;
+      }
+      if (minY > padTop + 24) {
+        const dy = Math.round(minY - padTop);
+        allKids.forEach((k) => {
+          k.y = Math.round((k.y ?? 0) - dy);
+        });
+        anyMoved = true;
+      }
+
+      const maxX = Math.max(...allKids.map((k) => (k.x ?? 0) + (k.width ?? 0)));
+      const maxY = Math.max(
+        ...allKids.map((k) => (k.y ?? 0) + (k.height ?? 0))
+      );
+      const leafOverhang = (k: ElkNode): number => {
+        if ((k.children?.length ?? 0) > 0) return 0;
+        const txt = k.labels?.[0]?.text ?? '';
+        const maxCapW = Math.max(108, (k.width ?? 52) + 32);
+        const estW = Math.min(maxCapW, txt.length * labelPx * 0.54);
+        return Math.max(0, (estW - (k.width ?? 0)) / 2);
+      };
+      const rightOverhang = Math.max(
+        0,
+        ...allKids.map(
+          (k) => (k.x ?? 0) + (k.width ?? 0) + leafOverhang(k) - maxX
+        )
+      );
+      const effPadRight = Math.round(Math.max(padRight, rightOverhang + 12));
+      const min = minimumSize(container);
+      const contentMinW = container.properties?.contentMinWidth ?? 0;
+      const targetW = Math.round(
+        Math.max(min.w, contentMinW, maxX + effPadRight)
+      );
+      const targetH = Math.round(Math.max(min.h, maxY + padBottom));
+      if (container.width !== undefined && targetW < container.width - 0.5) {
+        container.width = targetW;
+        anyMoved = true;
+      }
+      if (container.height !== undefined && targetH < container.height - 0.5) {
+        container.height = targetH;
+        anyMoved = true;
+      }
+    };
+
+    if (kids.length < 2) {
+      fitDefaultWrapperBounds();
+      return;
+    }
+
+    if (mainAxis === 'vertical') {
+      if (!isRoot && container.properties?.stackAxis === 'vertical') return;
+      const sortedY = [...kids].sort((a, b) => (a.y ?? 0) - (b.y ?? 0));
+      const rows: { nodes: ElkNode[]; minY: number; maxBottom: number }[] = [];
+      for (const k of sortedY) {
+        const ky = k.y ?? 0;
+        const kb = ky + (k.height ?? 0);
+        const last = rows[rows.length - 1];
+        if (last && ky < last.maxBottom - 4) {
+          last.nodes.push(k);
+          last.minY = Math.min(last.minY, ky);
+          last.maxBottom = Math.max(last.maxBottom, kb);
+        } else {
+          rows.push({ nodes: [k], minY: ky, maxBottom: kb });
+        }
+      }
+      if (rows.length < 2) {
+        fitDefaultWrapperBounds();
+        return;
+      }
+
+      const rowDescendants = rows.map((r) => {
+        const s = new Set<string>();
+        r.nodes.forEach((n) => descendantsOf(n).forEach((id) => s.add(id)));
+        return s;
+      });
+      const minGapsY: number[] = [];
+      for (let i = 1; i < rows.length; i++) {
+        const topRow = rows[i - 1];
+        const botRow = rows[i];
+        const topSet = rowDescendants[i - 1];
+        const botSet = rowDescendants[i];
+        const hasContainer =
+          topRow.nodes.some((n) => (n.children?.length ?? 0) > 0) ||
+          botRow.nodes.some((n) => (n.children?.length ?? 0) > 0);
+        const iconScaleY = Math.max(
+          1,
+          (root.properties?.iconSize?.height ?? DEFAULT_ICON_SIZE) / 42
+        );
+        let minGap = Math.round((hasContainer ? 38 : 40) * iconScaleY);
+        const declaredGapY = container.properties?.declaredGapY;
+        if (declaredGapY !== undefined) {
+          minGap = Math.max(minGap, declaredGapY);
+        }
+        const crossing = edges.filter(
+          (e) =>
+            (topSet.has(e.src) && botSet.has(e.tgt)) ||
+            (botSet.has(e.src) && topSet.has(e.tgt))
+        );
+        const branchCount = crossing.filter((e) => e.xDiff > 8).length;
+        if (branchCount > 0) {
+          minGap = Math.max(
+            minGap,
+            Math.round((hasContainer ? 38 : 48) * iconScaleY)
+          );
+        }
+        for (const e of crossing) {
+          if (e.labelW <= 0) continue;
+          minGap = Math.max(minGap, Math.round(labelPx + 34));
+        }
+        minGapsY.push(minGap);
+      }
+
+      for (let iter = 0; iter < 5; iter++) {
+        const { w, h } = rootBounds();
+        const aspect = h / w;
+        const factor = iter === 4 ? 1 : 0.5;
+        let iterMoved = false;
+        const origMaxBottom = rows.map((r) => r.maxBottom);
+        let cumShift = 0;
+        for (let i = 1; i < rows.length; i++) {
+          const curGap = rows[i].minY - origMaxBottom[i - 1];
+          const target =
+            aspect <= targetAspect
+              ? Math.max(minGapsY[i - 1], 56)
+              : minGapsY[i - 1];
+          const excess = curGap - target;
+          if (excess > 1) {
+            cumShift += Math.round(excess * factor);
+          }
+          if (cumShift > 0.5) {
+            rows[i].nodes.forEach((n) => {
+              n.y = Math.round((n.y ?? 0) - cumShift);
+            });
+            rows[i].minY = Math.round(rows[i].minY - cumShift);
+            rows[i].maxBottom = Math.round(rows[i].maxBottom - cumShift);
+            anyMoved = true;
+            iterMoved = true;
+          }
+        }
+        if (!iterMoved) break;
+      }
+
+      fitDefaultWrapperBounds();
+      if (!isRoot) {
+        const elkBottomMatch = /bottom=(-?[0-9.]+)/.exec(
+          container.layoutOptions?.['elk.padding'] ?? ''
+        );
+        const padBottom =
+          arr?.padding.bottom ??
+          (elkBottomMatch ? Number(elkBottomMatch[1]) : 30);
+        const maxY = Math.max(...kids.map((k) => (k.y ?? 0) + (k.height ?? 0)));
+        const min = minimumSize(container);
+        const newH = Math.round(Math.max(min.h, maxY + padBottom));
+        if (
+          container.height !== undefined &&
+          (arr
+            ? newH < container.height - 0.5
+            : Math.abs(newH - container.height) > 0.5)
+        ) {
+          container.height = newH;
+          anyMoved = true;
+        }
+      }
+      return;
     }
 
     const sorted = [...kids].sort((a, b) => (a.x ?? 0) - (b.x ?? 0));
@@ -2720,7 +3939,10 @@ function compactHorizontalSpacing(root: ElkNode): boolean {
         cols.push({ nodes: [k], minX: kx, maxRight: kr });
       }
     }
-    if (cols.length < 2) return;
+    if (cols.length < 2) {
+      fitDefaultWrapperBounds();
+      return;
+    }
 
     const colDescendants = cols.map((c) => {
       const s = new Set<string>();
@@ -2775,11 +3997,11 @@ function compactHorizontalSpacing(root: ElkNode): boolean {
       for (const e of crossing) {
         if (e.labelW <= 0) continue;
         if (e.hasSideHint) {
-          minGap = Math.max(minGap, e.labelW + 12);
+          minGap = Math.max(minGap, e.labelW + 16);
         } else {
           minGap = Math.max(
             minGap,
-            e.labelW + 12 - Math.min(24, leftPadForEdge + rightPadForEdge)
+            e.labelW + 12 - Math.min(12, leftPadForEdge + rightPadForEdge)
           );
         }
       }
@@ -2818,8 +4040,13 @@ function compactHorizontalSpacing(root: ElkNode): boolean {
       if (!iterMoved) break;
     }
 
-    if (!isRoot && arr) {
-      const pad = arr.padding;
+    fitDefaultWrapperBounds();
+    if (!isRoot) {
+      const elkRightMatch = /right=(-?[0-9.]+)/.exec(
+        container.layoutOptions?.['elk.padding'] ?? ''
+      );
+      const padRight =
+        arr?.padding.right ?? (elkRightMatch ? Number(elkRightMatch[1]) : 30);
       const maxX = Math.max(...kids.map((k) => (k.x ?? 0) + (k.width ?? 0)));
       const leafOverhang = (k: ElkNode): number => {
         if ((k.children?.length ?? 0) > 0) return 0;
@@ -2832,11 +4059,16 @@ function compactHorizontalSpacing(root: ElkNode): boolean {
         0,
         ...kids.map((k) => (k.x ?? 0) + (k.width ?? 0) + leafOverhang(k) - maxX)
       );
-      const effPadRight = Math.round(Math.max(pad.right, rightOverhang + 12));
+      const effPadRight = Math.round(Math.max(padRight, rightOverhang + 12));
       const min = minimumSize(container);
       const contentMinW = container.properties?.contentMinWidth ?? 0;
       const newW = Math.round(Math.max(min.w, contentMinW, maxX + effPadRight));
-      if (container.width !== undefined && newW < container.width - 0.5) {
+      if (
+        container.width !== undefined &&
+        (arr
+          ? newW < container.width - 0.5
+          : Math.abs(newW - container.width) > 0.5)
+      ) {
         container.width = newW;
         anyMoved = true;
       }
@@ -3020,7 +4252,7 @@ function attachHintedSides(root: ElkNode): void {
 // ── Keeping edges apart ─────────────────────────────────────────────────────
 
 /** Edges whose parallel runs lie closer than this read as one line. */
-const RUN_SEPARATION = 8;
+const RUN_SEPARATION = 12;
 
 /**
  * Two edges that share a stretch of the same line look like one arrow. For each
@@ -3028,9 +4260,10 @@ const RUN_SEPARATION = 8;
  * lies on another edge's run, the run is moved sideways to the nearest free
  * line that keeps it between its neighbouring corners.
  */
-function separateParallelRuns(root: ElkNode): void {
+function separateParallelRuns(root: ElkNode, bundle: boolean): void {
   const abs = absolutePositions(root);
   interface Route {
+    edge: ElkEdge;
     section: ElkEdgeSection;
     origin: Pt;
     pts: Pt[];
@@ -3082,6 +4315,7 @@ function separateParallelRuns(root: ElkNode): void {
       const foreign = boxes.filter((b) => !related.has(b.id));
       edge.sections?.forEach((section) => {
         routes.push({
+          edge,
           section,
           origin,
           foreign,
@@ -3133,8 +4367,100 @@ function separateParallelRuns(root: ElkNode): void {
     );
   };
 
+  /** True if shifting (p -> q) to (a -> b) introduces a crossing with another route. */
+  const crossesAny = (self: Route, a: Pt, b: Pt): boolean => {
+    const isV = Math.abs(a.x - b.x) < 0.5;
+    const isH = Math.abs(a.y - b.y) < 0.5;
+    if (!isV && !isH) return false;
+    return routes.some((other) => {
+      if (other === self) return false;
+      return other.pts.slice(1).some((d, j) => {
+        const c = other.pts[j];
+        if (isV && Math.abs(c.y - d.y) < 0.5) {
+          return (
+            a.x > Math.min(c.x, d.x) + 1.5 &&
+            a.x < Math.max(c.x, d.x) - 1.5 &&
+            c.y > Math.min(a.y, b.y) + 1.5 &&
+            c.y < Math.max(a.y, b.y) - 1.5
+          );
+        }
+        if (isH && Math.abs(c.x - d.x) < 0.5) {
+          return (
+            c.x > Math.min(a.x, b.x) + 1.5 &&
+            c.x < Math.max(a.x, b.x) - 1.5 &&
+            a.y > Math.min(c.y, d.y) + 1.5 &&
+            a.y < Math.max(c.y, d.y) - 1.5
+          );
+        }
+        return false;
+      });
+    });
+  };
+
+  // Only share an outbound corridor when all branches have the same
+  // style, attachment side and direction. Leave labels on private runs.
+  const trunks = new Map<string, Pt[]>();
   routes.forEach((route) => {
-    const { pts } = route;
+    const { pts, edge } = route;
+    const props = edge.properties;
+    if (
+      bundle &&
+      pts.length === 4 &&
+      !props?.bidirectional &&
+      !props?.sideHintSource &&
+      !props?.sideHintTarget &&
+      !props?.routing &&
+      !edge.labels?.length
+    ) {
+      const [start, first, last, target] = pts;
+      const along = start.y === first.y ? 'x' : 'y';
+      const across = along === 'x' ? 'y' : 'x';
+      const sign = Math.sign(first[along] - start[along]);
+      if (
+        first[along] === last[along] &&
+        target[across] === last[across] &&
+        start[across] === first[across] &&
+        sign &&
+        sign * (target[along] - last[along]) > 0
+      ) {
+        const key = JSON.stringify([
+          edge.sources[0],
+          along,
+          sign,
+          Math.sign(last[across] - first[across]),
+          props?.color,
+          props?.style,
+          props?.dashed,
+        ]);
+        const trunk = trunks.get(key);
+        if (!trunk) trunks.set(key, pts);
+        else {
+          const a = trunk[0],
+            b = trunk[1],
+            c = { ...last, [along]: b[along] };
+          if (
+            Math.abs(a[across] - start[across]) <= 40 &&
+            a[along] === start[along] &&
+            sign * (target[along] - b[along]) >= 24 &&
+            (c[across] - b[across]) * (trunk[2][across] - b[across]) > 0 &&
+            !blocked(route, a, b) &&
+            !blocked(route, b, c) &&
+            !blocked(route, c, target) &&
+            !crossesAny(route, b, c) &&
+            !crossesAny(route, c, target)
+          ) {
+            const local = (p: Pt) => ({
+              x: p.x - route.origin.x,
+              y: p.y - route.origin.y,
+            });
+            route.section.startPoint = local(a);
+            route.section.bendPoints = [local(b), local(c)];
+            route.pts = [a, b, c, target];
+            return;
+          }
+        }
+      }
+    }
     let changed = false;
     // inner runs only: neither end of the run is the route's own start or end
     for (let i = 1; i + 2 < pts.length; i++) {
@@ -3151,8 +4477,8 @@ function separateParallelRuns(root: ElkNode): void {
       const lo = Math.min(before, after) + 2;
       const hi = Math.max(before, after) - 2;
       const here = p[axis];
-      for (const step of [1, -1, 2, -2, 3, -3]) {
-        const to = here + step * RUN_SEPARATION * 2;
+      for (const offset of [14, -14, 24, -24, 36, -36, 48, -48, 72, -72]) {
+        const to = here + offset;
         if (to < lo || to > hi) continue;
         const a = { ...p, [axis]: to };
         const b = { ...q, [axis]: to };
@@ -3163,6 +4489,13 @@ function separateParallelRuns(root: ElkNode): void {
           blocked(route, pts[i - 1], a) ||
           blocked(route, a, b) ||
           blocked(route, b, pts[i + 2])
+        ) {
+          continue;
+        }
+        if (
+          crossesAny(route, pts[i - 1], a) ||
+          crossesAny(route, a, b) ||
+          crossesAny(route, b, pts[i + 2])
         ) {
           continue;
         }

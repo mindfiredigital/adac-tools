@@ -1,3 +1,12 @@
+import {
+  DEFAULT_CONTAINER_BOX,
+  COMPACT_CONTAINER_BOX,
+  DEFAULT_LABEL_SIZE,
+} from './layout-defaults.js';
+export {
+  DEFAULT_CONTAINER_BOX,
+  COMPACT_CONTAINER_BOX,
+} from './layout-defaults.js';
 import type {
   AdacApplication,
   AdacCloud,
@@ -50,22 +59,6 @@ export function isLayoutOnlyEdge(edge: {
     (!!edge.id && edge.id.startsWith(LAYOUT_EDGE_PREFIX))
   );
 }
-
-/** Builder default for container padding (labels sit in the top band). */
-export const DEFAULT_CONTAINER_BOX: Box = {
-  top: 60,
-  right: 40,
-  bottom: 40,
-  left: 40,
-};
-
-/** Compact container padding when `containerStyle === 'corner-icon'`. */
-export const COMPACT_CONTAINER_BOX: Box = {
-  top: 36,
-  right: 40,
-  bottom: 40,
-  left: 40,
-};
 
 export function defaultContainerBox(containerStyle?: AdacContainerStyle): Box {
   return containerStyle === 'corner-icon'
@@ -152,11 +145,19 @@ export function applyDeclarativeLayout(
 ): void {
   const inherited = rootInheritedLayout(ctx.global);
 
+  const rootDirDeclared = ctx.global.provenance.direction === 'declared';
   const kids = root.children ?? [];
-  kids.forEach((k) => visit(k, inherited, ctx));
+  kids.forEach((k) => visit(k, inherited, ctx, rootDirDeclared));
   root.children = orderAndArrange(root, kids, undefined, inherited, ctx, true);
   root.properties = {
     ...root.properties,
+    ...(kids.length >= 16 &&
+    !ctx.global.align &&
+    !ctx.global.justify &&
+    (!ctx.global.edgeRouting || ctx.global.edgeRouting === 'orthogonal') &&
+    kids.every((k) => !ctx.visualById.get(k.id)?.layout)
+      ? { adaptiveFlow: true }
+      : {}),
     background: ctx.global.background,
     labelMaxChars: ctx.global.labelMaxChars,
     theme: ctx.global.theme,
@@ -164,8 +165,12 @@ export function applyDeclarativeLayout(
     iconSize: ctx.global.iconSize,
     equalContainerHeights: ctx.global.equalContainerHeights,
     mainAxis: axisOf(ctx.global.direction),
+    ...(rootDirDeclared ? { direction: ctx.global.direction } : {}),
     ...(ctx.global.gap?.horizontal !== undefined
       ? { declaredGapX: ctx.global.gap.horizontal }
+      : {}),
+    ...(ctx.global.gap?.vertical !== undefined
+      ? { declaredGapY: ctx.global.gap.vertical }
       : {}),
     ...(ctx.global.palette !== undefined
       ? { palette: ctx.global.palette }
@@ -187,23 +192,17 @@ export function applyDeclarativeLayout(
         }
       : {}),
   };
-  deferBackwardEdges(root, ctx);
 }
 
-/**
- * A connection that runs into a top-level element pinned to the first layer
- * (`position: *-left`) runs against the flow. Left in the layout, ELK would
- * place the target after its source and drag it out of the first layer, so
- * these edges are taken out of the layout and routed afterwards (see
- * post-layout.ts).
- */
+// A real edge entering FIRST or leaving LAST conflicts with ELK's layer
+// constraints. Route it after layout in the nearest common container.
 function deferBackwardEdges(
   root: ElkNode,
   ctx: DeclarativeLayoutContext
 ): void {
   const flow = ctx.global.direction;
   const topOf = new Map<string, string>();
-  const first = new Set<string>();
+  const pins = new Map<string, string>();
   (root.children ?? []).forEach((child) => {
     const index = (n: ElkNode) => {
       topOf.set(n.id, child.id);
@@ -212,22 +211,36 @@ function deferBackwardEdges(
     };
     index(child);
     const position = ctx.visualById.get(child.id)?.layout?.position;
-    if (layerConstraintFor(position, flow) === 'FIRST') first.add(child.id);
+    const pin = layerConstraintFor(position, flow);
+    if (pin) pins.set(child.id, pin);
   });
-  if (first.size === 0) return;
+  if (pins.size === 0) return;
 
+  const anchors: ElkEdge[] = [];
   const deferred: ElkEdge[] = [];
   for (let i = ctx.edges.length - 1; i >= 0; i--) {
     const e = ctx.edges[i];
     if (isLayoutOnlyEdge(e)) continue;
     const s = topOf.get(e.sources[0]);
     const t = topOf.get(e.targets[0]);
-    if (s && t && s !== t && first.has(t) && !first.has(s)) {
+    if (!s || !t || s === t) continue;
+    if (pins.get(t) === 'FIRST' || pins.get(s) === 'LAST') {
+      // Keep the last child in the same connected component. Otherwise
+      // ELK packs it independently and the layer constraint has no effect.
+      if (pins.get(s) === 'LAST' && !pins.has(t)) {
+        anchors.push({
+          id: LAYOUT_EDGE_PREFIX + e.id,
+          sources: [t],
+          targets: [s],
+          properties: { layoutOnly: true },
+        });
+      }
       ctx.edges.splice(i, 1);
       deferred.unshift(e);
     }
   }
   if (deferred.length > 0) {
+    (root.edges ??= []).push(...anchors);
     root.properties = {
       ...root.properties,
       deferredEdges: [...(root.properties?.deferredEdges ?? []), ...deferred],
@@ -238,12 +251,23 @@ function deferBackwardEdges(
 function visit(
   node: ElkNode,
   parent: InheritedLayout,
-  ctx: DeclarativeLayoutContext
+  ctx: DeclarativeLayoutContext,
+  parentDirDeclared = false
 ): void {
   const { global } = ctx;
   const visual = ctx.visualById.get(node.id);
-  const own = visual?.layout;
+  // Older YAML puts direction directly on the container. A local
+  // visual.layout.direction has priority over both that and the parent.
+  const raw = node.properties?.direction;
+  const legacy = raw === 'horizontal' ? 'LR' : raw === 'vertical' ? 'TB' : raw;
+  const own: AdacElementLayout | undefined =
+    !visual?.layout?.direction &&
+    node.children?.length &&
+    (legacy === 'LR' || legacy === 'RL' || legacy === 'TB' || legacy === 'BT')
+      ? { ...visual?.layout, direction: legacy }
+      : visual?.layout;
   const resolved = inheritLayout(parent, own, global.unitSize);
+  const isDirectionDeclared = parentDirDeclared || own?.direction !== undefined;
 
   const style = visual?.style;
   const labelSize = style?.labelSize ?? global.labelSize;
@@ -278,7 +302,7 @@ function visit(
   let contentMinWidth: number | undefined;
   if (global.theme !== 'dotted' && kids.length > 0) {
     const label = node.labels?.[0]?.text || '';
-    const fontPx = labelSize ?? 12;
+    const fontPx = labelSize ?? DEFAULT_LABEL_SIZE;
     const headerPad = effectiveContainerStyle === 'corner-icon' ? 36 : 52;
     contentMinWidth = Math.ceil(headerPad + label.length * fontPx * 0.54 + 20);
     const padMinH =
@@ -322,17 +346,297 @@ function visit(
   ) {
     options['elk.padding'] = formatElkPadding(resolvedPad);
   }
-  if (resolved.gap.horizontal !== undefined) {
+  if (kids.length > 0) {
     node.properties = {
       ...node.properties,
-      declaredGapX: resolved.gap.horizontal,
+      mainAxis: axisOf(resolved.direction),
+      ...(isDirectionDeclared ? { direction: resolved.direction } : {}),
+      ...(resolved.gap.horizontal !== undefined
+        ? { declaredGapX: resolved.gap.horizontal }
+        : {}),
+      ...(resolved.gap.vertical !== undefined
+        ? { declaredGapY: resolved.gap.vertical }
+        : {}),
     };
   }
   Object.assign(options, spacingOptions(resolved, axisOf(global.direction)));
   Object.assign(options, edgeOptions(global));
 
-  kids.forEach((k) => visit(k, resolved, ctx));
+  kids.forEach((k) => visit(k, resolved, ctx, isDirectionDeclared));
   node.children = orderAndArrange(node, kids, own, resolved, ctx, false);
+
+  // An unconfigured subnet or container-group holding multiple nested containers
+  // (e.g. Fargate Services + Data Layer, or AZ-A + AZ-B + Shared) otherwise
+  // stretches wide horizontally under LR flow. Stack its layers vertically (TB)
+  // so the diagram stays compact and boxy. Keep VPCs, clouds, regions, and AZs
+  // horizontal so Public -> Private and Compute -> DB flows stay left-to-right.
+  const nodeCss = String(node.properties?.cssClass ?? '');
+  const containerChildren = node.children.filter(
+    (k) => (k.children?.length ?? 0) > 0
+  );
+  const isStructuralHorizontal =
+    /\b(vpc|aws-cloud|gcp-region|azure-subscription)\b/.test(nodeCss) ||
+    /(^|\s)(aws-|gcp-|azure-)?az(\s|$)/.test(nodeCss);
+  const allContainerChildren =
+    node.children.length >= 2 &&
+    node.children.every((k) => (k.children?.length ?? 0) > 0);
+  const isUnarrangedMultiGroupSubnet =
+    !own &&
+    !resolved.arranged &&
+    global.provenance.direction !== 'declared' &&
+    axisOf(global.direction) === 'horizontal' &&
+    !isStructuralHorizontal &&
+    (nodeCss.includes('subnet')
+      ? containerChildren.length >= 2
+      : allContainerChildren) &&
+    node.children.every((k) => {
+      const kl = ctx.visualById.get(k.id)?.layout;
+      return kl?.order === undefined && kl?.position === undefined;
+    });
+  if (isUnarrangedMultiGroupSubnet) {
+    let nonEmptyLayers: ElkNode[][];
+    if (allContainerChildren) {
+      // Pure multi-container wrapper (e.g. Availability Zones holding AZ-A,
+      // AZ-B, Shared Services): stack each container in its own vertical row.
+      nonEmptyLayers = node.children.map((c) => [c]);
+    } else {
+      const childOwner = new Map<string, string>();
+      node.children.forEach((c) => {
+        const idx = (n: ElkNode) => {
+          childOwner.set(n.id, c.id);
+          n.ports?.forEach((p) => childOwner.set(p.id, c.id));
+          n.children?.forEach(idx);
+        };
+        idx(c);
+      });
+      // Topological order among direct children of this subnet using internal edges
+      const adj = new Map<string, Set<string>>();
+      const indeg = new Map<string, number>();
+      node.children.forEach((c) => {
+        adj.set(c.id, new Set());
+        indeg.set(c.id, 0);
+      });
+      ctx.edges.forEach((e) => {
+        if (isLayoutOnlyEdge(e)) return;
+        const s = childOwner.get(e.sources[0]);
+        const t = childOwner.get(e.targets[0]);
+        if (s && t && s !== t && !adj.get(s)!.has(t)) {
+          adj.get(s)!.add(t);
+          indeg.set(t, (indeg.get(t) ?? 0) + 1);
+        }
+      });
+      const rankOf = new Map<string, number>();
+      const queue = node.children
+        .filter((c) => (indeg.get(c.id) ?? 0) === 0)
+        .map((c) => c.id);
+      queue.forEach((id) => rankOf.set(id, 0));
+      while (queue.length > 0) {
+        const u = queue.shift()!;
+        const ru = rankOf.get(u) ?? 0;
+        for (const v of adj.get(u) ?? []) {
+          rankOf.set(v, Math.max(rankOf.get(v) ?? 0, ru + 1));
+          indeg.set(v, (indeg.get(v) ?? 0) - 1);
+          if (indeg.get(v) === 0) queue.push(v);
+        }
+      }
+      const maxRank = Math.max(0, ...rankOf.values());
+      const layers: ElkNode[][] = Array.from({ length: maxRank + 1 }, () => []);
+      node.children.forEach((c) => {
+        const r = rankOf.get(c.id) ?? 0;
+        layers[r].push(c);
+      });
+      nonEmptyLayers = layers.filter((l) => l.length > 0);
+    }
+    if (nonEmptyLayers.length >= 2) {
+      const flowPositive = !isReversed(global.direction);
+      const packedChildren: ElkNode[] = nonEmptyLayers.map((layer, idx) => {
+        if (layer.length === 1) return layer[0];
+        layer.forEach((k) => {
+          if (k.layoutOptions) {
+            delete k.layoutOptions['elk.layered.layering.layerConstraint'];
+          }
+        });
+        const seq = flowPositive ? layer : [...layer].reverse();
+        const lineEdges: ElkEdge[] = seq.slice(1).map((n, i) => ({
+          id: `${LAYOUT_EDGE_PREFIX}${node.id}__tb${idx}__${seq[i].id}->${n.id}`,
+          sources: [seq[i].id],
+          targets: [n.id],
+          properties: { layoutOnly: true },
+        }));
+        return {
+          id: `${node.id}__tb_line${idx}`,
+          children: layer,
+          edges: lineEdges,
+          properties: { type: LAYOUT_LINE_TYPE },
+          layoutOptions: {
+            'elk.padding': formatElkPadding({
+              top: 0,
+              right: 0,
+              bottom: 0,
+              left: 0,
+            }),
+            'elk.spacing.nodeNode': '40',
+            'elk.layered.spacing.nodeNodeBetweenLayers': String(
+              resolved.gap.horizontal ?? 48
+            ),
+          },
+        };
+      });
+      // Defer real edges between stacked layers inside this subnet so ELK
+      // keeps them stacked vertically rather than spreading them horizontally.
+      deferLineCrossingEdges(node, nonEmptyLayers, true, flowPositive, ctx);
+      node.children = packedChildren;
+      node.properties = {
+        ...node.properties,
+        stackAxis: 'vertical',
+        mainAxis: 'vertical',
+        stackGap: resolved.gap.vertical ?? 48,
+      };
+    }
+  }
+
+  // An unconfigured non-subnet group whose leaves have no internal edges
+  // between each other (e.g. Shared services, AWS Managed Account, Data Layer)
+  // otherwise stacks into a tall single column under ELK's layered algorithm;
+  // pack it in a compact horizontal/grid box using ELK's box algorithm.
+  const isUnarrangedLeafGroup =
+    !own &&
+    !resolved.arranged &&
+    global.provenance.gap === undefined &&
+    global.provenance.direction !== 'declared' &&
+    !nodeCss.includes('vpc') &&
+    node.children.length >= 2 &&
+    node.children.every((k) => {
+      const kl = ctx.visualById.get(k.id)?.layout;
+      return (
+        (k.children?.length ?? 0) === 0 &&
+        kl?.order === undefined &&
+        kl?.position === undefined
+      );
+    });
+  if (isUnarrangedLeafGroup) {
+    const childIds = new Map<string, string>();
+    for (const child of node.children) {
+      childIds.set(child.id, child.id);
+      child.ports?.forEach((port) => childIds.set(port.id, child.id));
+    }
+    const connectedChildren = new Set<string>();
+    let hasInternalEdge = false;
+    for (const e of ctx.edges) {
+      if (isLayoutOnlyEdge(e)) continue;
+      const s = childIds.get(e.sources[0]);
+      const t = childIds.get(e.targets[0]);
+      if (s) connectedChildren.add(s);
+      if (t) connectedChildren.add(t);
+      if (s && t && s !== t) hasInternalEdge = true;
+    }
+    const hasChildEdge = connectedChildren.size > 0;
+    if (!hasInternalEdge && !hasChildEdge && !nodeCss.includes('subnet')) {
+      options['elk.algorithm'] = 'box';
+      options['elk.box.packingMode'] = 'SIMPLE';
+      options['elk.aspectRatio'] = node.children.length >= 5 ? '1.2' : '4.0';
+      options['elk.spacing.nodeNode'] = '36';
+    } else if (
+      !hasInternalEdge &&
+      hasChildEdge &&
+      !nodeCss.includes('subnet')
+    ) {
+      // Leaves have cross-container edges (e.g. Shared services, AWS Managed
+      // Account) so ELK requires `layered` instead of `box`. Pack them cleanly
+      // as a horizontal chain or balanced grid using layout-only edges.
+      const items = [...node.children];
+      items.forEach((k) => {
+        if (k.layoutOptions) {
+          delete k.layoutOptions['elk.layered.layering.layerConstraint'];
+        }
+      });
+      // Keep small groups familiar, but grow both axes for large accounts.
+      const perRow =
+        items.length <= 4
+          ? items.length
+          : Math.max(2, Math.round(Math.sqrt(items.length)));
+      const rows = chunkIntoLines(items, { kind: 'max', count: perRow });
+      const hGap = items.length >= 5 ? 115 : 64;
+      if (rows.length === 1) {
+        const edges = (node.edges ??= []);
+        edges.push(
+          ...rows[0].slice(1).map((n, i) => ({
+            id: `${LAYOUT_EDGE_PREFIX}${node.id}__leaf__${rows[0][i].id}->${n.id}`,
+            sources: [rows[0][i].id],
+            targets: [n.id],
+            properties: { layoutOnly: true },
+          }))
+        );
+        options['elk.layered.spacing.nodeNodeBetweenLayers'] = String(hGap);
+      } else {
+        const groups: ElkNode[] = rows.map((row, rIdx) => ({
+          id: `${node.id}__leaf_row${rIdx}`,
+          children: row,
+          edges: row.slice(1).map((n, i) => ({
+            id: `${LAYOUT_EDGE_PREFIX}${node.id}__lr${rIdx}__${row[i].id}->${n.id}`,
+            sources: [row[i].id],
+            targets: [n.id],
+            properties: { layoutOnly: true },
+          })),
+          properties: { type: LAYOUT_LINE_TYPE, declaredGapX: hGap },
+          layoutOptions: {
+            'elk.padding': formatElkPadding({
+              top: 0,
+              right: 0,
+              bottom: 0,
+              left: 0,
+            }),
+            'elk.layered.spacing.nodeNodeBetweenLayers': String(hGap),
+            'elk.spacing.nodeNode': '40',
+          },
+        }));
+        node.children = groups;
+        node.properties = {
+          ...node.properties,
+          stackAxis: 'vertical',
+          stackGap: 44,
+        };
+      }
+    } else if (hasInternalEdge) {
+      // Pack >= 3 completely disconnected siblings (e.g. IAM Role, ENI, KMS,
+      // Autoscaling inside Private Subnet) into a compact horizontal sub-row
+      // using layered layout-only chaining so ELK stays compatible with cross-container edges.
+      const loose = node.children.filter((k) => !connectedChildren.has(k.id));
+      if (loose.length >= 3) {
+        const looseSet = new Set(loose.map((k) => k.id));
+        const active = node.children.filter((k) => !looseSet.has(k.id));
+        loose.forEach((k) => {
+          if (k.layoutOptions) {
+            delete k.layoutOptions['elk.layered.layering.layerConstraint'];
+          }
+        });
+        const looseGroup: ElkNode = {
+          id: `${node.id}__loose_leaves`,
+          children: loose,
+          edges: loose.slice(1).map((n, i) => ({
+            id: `${LAYOUT_EDGE_PREFIX}${node.id}__loose__${loose[i].id}->${n.id}`,
+            sources: [loose[i].id],
+            targets: [n.id],
+            properties: { layoutOnly: true },
+          })),
+          properties: { type: LAYOUT_LINE_TYPE },
+          layoutOptions: {
+            'elk.padding': formatElkPadding({
+              top: 0,
+              right: 0,
+              bottom: 0,
+              left: 0,
+            }),
+            'elk.layered.spacing.nodeNodeBetweenLayers': String(
+              resolved.gap.horizontal ?? 48
+            ),
+            'elk.spacing.nodeNode': '40',
+          },
+        };
+        node.children = [...active, looseGroup];
+      }
+    }
+  }
 }
 
 /** `gap` resolved for this container, in ELK's layer / in-layer terms. */
@@ -421,6 +725,15 @@ function orderAndArrange(
     const l = ctx.visualById.get(k.id)?.layout;
     return { order: l?.order, position: l?.position };
   };
+  if (
+    resolved.arranged ||
+    kids.some((k) => {
+      const p = placementOf(k);
+      return p.order !== undefined || p.position !== undefined;
+    })
+  ) {
+    parent.properties = { ...parent.properties, preserveOrder: true };
+  }
   const logical = sortByOrder(kids, placementOf);
 
   // Declaring `order` on a child only makes sense for a sequence, so it
@@ -458,14 +771,163 @@ function orderAndArrange(
     }
     // Not arranged: the engine's flow decides placement, `position` pins an
     // element to the first / last layer of the flow axis.
-    logical.forEach((k) => {
+    const isVpc = String(parent.properties?.cssClass ?? '').includes('vpc');
+    const isCloudWrapper =
+      String(parent.properties?.cssClass ?? '').includes('aws-cloud') ||
+      /\baws-cloud\b/i.test(parent.id);
+    const anyPositioned = logical.some(
+      (k) => placementOf(k).position !== undefined
+    );
+    const isSubnetLike = (k: ElkNode) =>
+      k.properties?.nodeRole === 'subnet' ||
+      String(k.properties?.cssClass ?? '').includes('subnet');
+    const isPublicSubnetNode = (k: ElkNode) => {
+      if (!isSubnetLike(k)) return false;
+      const css = String(k.properties?.cssClass ?? '');
+      if (css.includes('subnet-public')) return true;
+      const txt = `${k.id} ${k.labels?.[0]?.text ?? ''}`;
+      return /\bpublic\b/i.test(txt);
+    };
+    const isPrivateSubnetNode = (k: ElkNode) =>
+      isSubnetLike(k) && !isPublicSubnetNode(k);
+    const publicSubnets = logical.filter(isPublicSubnetNode);
+    const privateSubnets = logical.filter(isPrivateSubnetNode);
+    const applyVpcSubnetFlow =
+      isVpc &&
+      !orderDeclared &&
+      !anyPositioned &&
+      publicSubnets.length > 0 &&
+      privateSubnets.length > 0;
+    const cloudChildren = logical.filter(
+      (k) =>
+        (k.children?.length ?? 0) > 0 &&
+        (/account|aws-cloud/i.test(k.id) ||
+          String(k.properties?.cssClass ?? '').includes('aws-cloud'))
+    );
+    const applyAccountFlow =
+      isCloudWrapper &&
+      !orderDeclared &&
+      !anyPositioned &&
+      cloudChildren.length === logical.length &&
+      cloudChildren.length >= 2;
+    const orderedLogical = applyVpcSubnetFlow
+      ? [...publicSubnets, ...logical.filter((k) => !isPublicSubnetNode(k))]
+      : logical;
+    orderedLogical.forEach((k, idx) => {
       const constraint = layerConstraintFor(placementOf(k).position, flow);
       if (constraint) {
         (k.layoutOptions ??= {})['elk.layered.layering.layerConstraint'] =
           constraint;
+      } else if (applyVpcSubnetFlow && isPublicSubnetNode(k)) {
+        // FIRST is always the entry side of ELK's active flow (left in LR,
+        // right in RL, top in TB, bottom in BT).
+        (k.layoutOptions ??= {})['elk.layered.layering.layerConstraint'] =
+          'FIRST';
+      } else if (applyAccountFlow && idx === 0) {
+        (k.layoutOptions ??= {})['elk.layered.layering.layerConstraint'] =
+          'FIRST';
       }
     });
-    return logical;
+    if (applyAccountFlow) {
+      // Account-to-account return edges are routed later. Keep the isolated
+      // accounts on one row/column instead of a diagonal staircase.
+      if (!own && global.align === undefined && !isRoot) {
+        parent.properties = {
+          ...parent.properties,
+          arrangement: {
+            mainAxis: flowAxis,
+            align: 'center',
+            padding: mergePadding(
+              defaultContainerBox(global.containerStyle),
+              global.containerPadding,
+              undefined
+            ),
+          },
+        };
+      }
+      const parentEdges = (parent.edges ??= []);
+      const childOwner = new Map<string, number>();
+      orderedLogical.forEach((c, idx) => {
+        const collect = (n: ElkNode) => {
+          childOwner.set(n.id, idx);
+          n.ports?.forEach((p) => childOwner.set(p.id, idx));
+          n.children?.forEach(collect);
+        };
+        collect(c);
+      });
+      for (let i = 1; i < orderedLogical.length; i++) {
+        parentEdges.push({
+          id: `${LAYOUT_EDGE_PREFIX}${parent.id}__acct__${orderedLogical[i - 1].id}->${orderedLogical[i].id}`,
+          sources: [orderedLogical[i - 1].id],
+          targets: [orderedLogical[i].id],
+          properties: { layoutOnly: true },
+        });
+      }
+      const deferred: ElkEdge[] = [];
+      for (let i = ctx.edges.length - 1; i >= 0; i--) {
+        const e = ctx.edges[i];
+        if (isLayoutOnlyEdge(e)) continue;
+        const sIdx = childOwner.get(e.sources[0]);
+        const tIdx = childOwner.get(e.targets[0]);
+        if (sIdx !== undefined && tIdx !== undefined && sIdx > tIdx) {
+          ctx.edges.splice(i, 1);
+          deferred.unshift(e);
+        }
+      }
+      if (deferred.length > 0) {
+        parent.properties = {
+          ...parent.properties,
+          deferredEdges: [
+            ...(parent.properties?.deferredEdges ?? []),
+            ...deferred,
+          ],
+        };
+      }
+    }
+    if (applyVpcSubnetFlow) {
+      const parentEdges = (parent.edges ??= []);
+      for (const pub of publicSubnets) {
+        for (const priv of privateSubnets) {
+          parentEdges.push({
+            id: `${LAYOUT_EDGE_PREFIX}${parent.id}__${pub.id}->${priv.id}`,
+            sources: [pub.id],
+            targets: [priv.id],
+            properties: { layoutOnly: true },
+          });
+        }
+      }
+      // Defer return edges running from private subnets back to public subnets
+      // (e.g. Fargate -> NAT Gateway) so ELK places Public before Private.
+      const pubIds = new Set<string>();
+      const privIds = new Set<string>();
+      const collectIds = (n: ElkNode, into: Set<string>) => {
+        into.add(n.id);
+        n.ports?.forEach((p) => into.add(p.id));
+        n.children?.forEach((c) => collectIds(c, into));
+      };
+      publicSubnets.forEach((s) => collectIds(s, pubIds));
+      privateSubnets.forEach((s) => collectIds(s, privIds));
+      const deferred: ElkEdge[] = [];
+      for (let i = ctx.edges.length - 1; i >= 0; i--) {
+        const e = ctx.edges[i];
+        if (isLayoutOnlyEdge(e)) continue;
+        if (privIds.has(e.sources[0]) && pubIds.has(e.targets[0])) {
+          ctx.edges.splice(i, 1);
+          deferred.unshift(e);
+        }
+      }
+      if (deferred.length > 0) {
+        parent.properties = {
+          ...parent.properties,
+          deferredEdges: [
+            ...(parent.properties?.deferredEdges ?? []),
+            ...deferred,
+          ],
+        };
+      }
+    }
+    if (anyPositioned) deferBackwardEdges(parent, ctx);
+    return orderedLogical;
   }
 
   // ── Arranged container: realise direction / wrapping with layout-only
@@ -515,6 +977,7 @@ function orderAndArrange(
 
   parent.properties = {
     ...parent.properties,
+    ...(reversed ? { reversedByDeclarative: true } : {}),
     ...(resolved.align !== undefined || needsJustify(resolved)
       ? {
           arrangement: {
@@ -547,6 +1010,9 @@ function orderAndArrange(
     edges: itemsFollowFlow ? chain(line, `${parent.id}__line${i}`) : [],
     properties: {
       type: LAYOUT_LINE_TYPE,
+      mainAxis,
+      declaredGapX: resolved.gap.horizontal,
+      declaredGapY: resolved.gap.vertical,
       ...(itemsFollowFlow
         ? {}
         : {
@@ -559,6 +1025,7 @@ function orderAndArrange(
     layoutOptions: {
       'elk.padding': formatElkPadding({ top: 0, right: 0, bottom: 0, left: 0 }),
       ...spacingOptions(resolved, flowAxis),
+      ...edgeOptions(global),
     },
   }));
   // Lines run along the axis perpendicular to the items. If that is the flow
@@ -619,7 +1086,10 @@ function deferLineCrossingEdges(
       (flowPositive
         ? placeOf.get(t)! < placeOf.get(s)!
         : placeOf.get(t)! > placeOf.get(s)!);
-    if (itemsFollowFlow ? !sameLine || against : sameLine) {
+    const againstLineOrder = flowPositive
+      ? lineOf.get(t)! < lineOf.get(s)!
+      : lineOf.get(t)! > lineOf.get(s)!;
+    if (itemsFollowFlow ? !sameLine || against : sameLine || againstLineOrder) {
       ctx.edges.splice(i, 1);
       deferred.unshift(e);
     }

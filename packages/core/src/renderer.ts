@@ -2,8 +2,16 @@ import ELK from 'elkjs';
 import {
   type ElkNode,
   type ElkEdge,
+  COMPACT_DEFAULT_TOP_PADDING,
+  DEFAULT_ICON_SIZE,
+  DEFAULT_LABEL_SIZE,
+  DEFAULT_LAYOUT_ENGINE,
+  DEFAULT_PALETTE,
+  DEFAULT_THEME,
+  SVG_DEFAULTS,
+  THEME_DEFAULTS,
   LAYOUT_LINE_TYPE,
-  applyLayoutPostProcessing,
+  selectLayout,
   isLayoutOnlyEdge,
 } from '@mindfiredigital/adac-layout-elk';
 import {
@@ -25,7 +33,7 @@ const CSS_STYLES = `
   /* ── Design Tokens ──────────────────────────────────── */
   :root {
     /* Canvas */
-    --canvas-bg:        #EEF2F7;
+    --canvas-bg:        ${SVG_DEFAULTS.dottedCanvas};
     --canvas-padding:   40px;
 
     /* Typography */
@@ -119,7 +127,7 @@ const CSS_STYLES = `
     font-variant-ligatures: none;
     text-rendering:         optimizeLegibility;
     shape-rendering:        geometricPrecision;
-    background-color:       var(--canvas-bg, #EEF2F7);
+    background-color:       var(--canvas-bg, ${SVG_DEFAULTS.dottedCanvas});
   }
 
   /* ── Canvas roots ── */
@@ -128,7 +136,7 @@ const CSS_STYLES = `
     stroke-width: 1.5px !important;
   }
   .aws-root, .gcp-root, .azure-root {
-    fill:   var(--canvas-bg, #EEF2F7);
+    fill:   var(--canvas-bg, ${SVG_DEFAULTS.dottedCanvas});
     stroke: none;
   }
 
@@ -410,6 +418,10 @@ const CSS_STYLES = `
     filter:           none;
   }
 
+  svg.theme-clean .aws-vpc {
+    stroke: var(--aws-vpc-border, #8C4FFF);
+  }
+
   svg.theme-clean .aws-container:not(.aws-subnet):not(.aws-subnet-public):not(.aws-subnet-private):not(.aws-vpc):not(.aws-az):not(.aws-compute-cluster),
   svg.theme-clean .gcp-container:not(.gcp-subnet):not(.gcp-vpc):not(.gcp-region):not(.gcp-zone):not(.gcp-compute-cluster),
   svg.theme-clean .azure-container:not(.azure-subnet):not(.azure-rg):not(.azure-vnet):not(.azure-vpc):not(.azure-subscription):not(.azure-compute-cluster) {
@@ -418,10 +430,6 @@ const CSS_STYLES = `
     stroke-dasharray: none;
     stroke-width:     1px;
     filter:           none;
-  svg.theme-clean .aws-vpc {
-    stroke: var(--aws-vpc-border, #8C4FFF);
-  }
-
   }
 
   svg.theme-clean .aws-subnet,
@@ -747,6 +755,8 @@ function placeEdgeLabel(
   textLen: number,
   obstacles: LabelBox[],
   placed: LabelBox[],
+  segments: LabelBox[],
+  bounds: LabelBox,
   labelHeight = 14
 ): { x: number; y: number; box: LabelBox } {
   const W = textLen + 4;
@@ -778,26 +788,32 @@ function placeEdgeLabel(
         ? [0.5, 0.3, 0.7, 0.15, 0.85]
         : len > W + 16
           ? [0.5, 0.25, 0.75]
-          : [0.5];
+          : [0.5, 0.4, 0.6];
     for (const t of ts) {
       const px = a.x + (b.x - a.x) * t;
       const py = a.y + (b.y - a.y) * t;
-      const aboveY = py - 6;
-      candidates.push({ x: px, y: aboveY, len, fits, box: boxAt(px, aboveY) });
-      if (horizontal) {
-        const belowY = py + Math.round(H * 0.9);
-        candidates.push({
-          x: px,
-          y: belowY,
-          len,
-          fits,
-          box: boxAt(px, belowY),
-        });
+      if (!horizontal) {
+        // Centre the label vertically beside the stroke, leaving room for bends.
+        const y = py + Math.round(H * 0.7) - H / 2;
+        for (const sign of [1, -1]) {
+          const x = px + sign * (W / 2 + 5);
+          candidates.push({ x, y, len, fits, box: boxAt(x, y) });
+        }
+        continue;
+      }
+      for (const y of [py - 6, py + Math.round(H * 0.9)]) {
+        candidates.push({ x: px, y, len, fits, box: boxAt(px, y) });
       }
     }
   }
 
+  const inside = ({ box }: Candidate) =>
+    box.x >= bounds.x &&
+    box.y >= bounds.y &&
+    box.x + box.w <= bounds.x + bounds.w &&
+    box.y + box.h <= bounds.y + bounds.h;
   const clear = (c: Candidate) =>
+    inside(c) &&
     !obstacles.some((o) => boxesOverlap(c.box, o, 2)) &&
     !placed.some((o) => boxesOverlap(c.box, o, 2));
   const longest = (list: Candidate[]) =>
@@ -806,9 +822,67 @@ function placeEdgeLabel(
       undefined
     );
 
+  const unobstructed = candidates.filter(
+    (c) => clear(c) && !segments.some((line) => boxesOverlap(c.box, line, 1))
+  );
+  // Short or tightly packed routes can have no clear midpoint. Search a
+  // bounded neighbourhood before accepting a label over a caption.
+  const nearby = () => {
+    // Prefer empty space. A label with a background over its own line
+    // remains readable when all surrounding space is occupied.
+    let fallback: Candidate | undefined;
+    for (const distance of [8, 16, 24, 32, 40, 48, 56]) {
+      for (const c of candidates) {
+        for (const [dx, dy] of [
+          [0, -distance],
+          [0, distance],
+          [-distance, 0],
+          [distance, 0],
+          [-distance, -distance],
+          [distance, -distance],
+          [-distance, distance],
+          [distance, distance],
+        ]) {
+          const x = c.x + dx,
+            y = c.y + dy;
+          const candidate = { ...c, x, y, box: boxAt(x, y) };
+          if (!clear(candidate)) continue;
+          if (!segments.some((line) => boxesOverlap(candidate.box, line, 1)))
+            return candidate;
+          fallback ??= candidate;
+        }
+      }
+    }
+    if (fallback) return fallback;
+    // Search around the nearest obstacle boundaries. A narrow pocket
+    // between captions may lie between the regular samples above.
+    for (const c of candidates) {
+      for (const o of [...obstacles, ...placed]) {
+        if (!boxesOverlap(c.box, o, 2)) continue;
+        const xs = [c.x, o.x - W / 2 - 3, o.x + o.w + W / 2 + 3];
+        const ys = [
+          c.y,
+          o.y - H + Math.round(H * 0.7) - 3,
+          o.y + o.h + Math.round(H * 0.7) + 3,
+        ];
+        for (const x of xs) {
+          for (const y of ys) {
+            if (Math.hypot(x - c.x, y - c.y) > 88) continue;
+            const candidate = { ...c, x, y, box: boxAt(x, y) };
+            if (clear(candidate)) return candidate;
+          }
+        }
+      }
+    }
+    return undefined;
+  };
   const chosen =
+    longest(unobstructed.filter((c) => c.fits)) ??
+    longest(unobstructed) ??
     longest(candidates.filter((c) => c.fits && clear(c))) ??
     longest(candidates.filter(clear)) ??
+    nearby() ??
+    longest(candidates.filter(inside)) ??
     longest(candidates);
   if (!chosen) {
     const p = points[0] ?? { x: 0, y: 0 };
@@ -2730,9 +2804,73 @@ function resolveContainerPaletteStyle(
   return { fill, border, borderless, borderStyle };
 }
 
+/**
+ * Resolves SVG theme, container chrome, palette, and icon defaults so both
+ * `generateDiagramSvg` and direct `renderSvg` calls degrade gracefully when
+ * layout/style configuration is omitted.
+ */
+function resolveSvgThemeDefaults(
+  rootProps: NonNullable<ElkNode['properties']>
+) {
+  const theme =
+    rootProps.theme === 'dotted' || rootProps.theme === 'default'
+      ? rootProps.theme
+      : DEFAULT_THEME;
+  const themeDefaults = THEME_DEFAULTS[theme];
+  const isDottedTheme = theme === 'dotted';
+  const isCleanTheme = !isDottedTheme;
+  const containerStyle =
+    rootProps.containerStyle === 'pill' ||
+    rootProps.containerStyle === 'corner-icon'
+      ? rootProps.containerStyle
+      : themeDefaults.containerStyle;
+  const isCornerIcon = containerStyle === 'corner-icon';
+  const labelSize = rootProps.labelSize ?? themeDefaults.labelSize;
+  const rawW = rootProps.iconSize?.width;
+  const rawH = rootProps.iconSize?.height;
+  const iconW =
+    typeof rawW === 'number' && Number.isFinite(rawW) && rawW > 0
+      ? Math.max(16, Math.min(256, rawW))
+      : DEFAULT_ICON_SIZE;
+  const iconH =
+    typeof rawH === 'number' && Number.isFinite(rawH) && rawH > 0
+      ? Math.max(16, Math.min(256, rawH))
+      : DEFAULT_ICON_SIZE;
+  const palette = isCleanTheme
+    ? {
+        ...DEFAULT_PALETTE,
+        ...rootProps.palette,
+        ...(rootProps.palette?.container
+          ? { container: { ...rootProps.palette.container } }
+          : {}),
+      }
+    : rootProps.palette;
+  const canvasBg =
+    palette?.canvas ??
+    (isCleanTheme ? DEFAULT_PALETTE.canvas : SVG_DEFAULTS.dottedCanvas);
+  const hasCustomThemeProps =
+    isCleanTheme ||
+    rootProps.palette !== undefined ||
+    isCornerIcon ||
+    labelSize !== undefined;
+  return {
+    theme,
+    isDottedTheme,
+    isCleanTheme,
+    containerStyle,
+    isCornerIcon,
+    labelSize,
+    iconW,
+    iconH,
+    palette,
+    canvasBg,
+    hasCustomThemeProps,
+  };
+}
+
 export async function renderSvg(
   graph: ElkNode,
-  layoutEngine: 'elk' | 'custom' | 'orthogonal' | 'tsm' = 'elk',
+  layoutEngine: 'elk' | 'custom' | 'orthogonal' | 'tsm' = DEFAULT_LAYOUT_ENGINE,
   complianceTooltipMap?: Record<
     string,
     { frameworks: string[]; violations: string[] }
@@ -2743,24 +2881,61 @@ export async function renderSvg(
   iconResolver?: (iconName: string) => Promise<string | null>
 ): Promise<string> {
   const rootProps = graph.properties ?? {};
-  const theme = rootProps.theme ?? 'default';
-  const isDottedTheme = theme === 'dotted';
-  const isCleanTheme = !isDottedTheme;
-  const palette = rootProps.palette;
-  const containerStyle =
-    rootProps.containerStyle ?? (isCleanTheme ? 'corner-icon' : 'pill');
-  const isCornerIcon = containerStyle === 'corner-icon';
-  const labelSize = rootProps.labelSize ?? (isCleanTheme ? 12 : undefined);
-  const iconW = rootProps.iconSize?.width ?? 42;
-  const iconH = rootProps.iconSize?.height ?? 42;
+  const {
+    isCleanTheme,
+    palette,
+    containerStyle,
+    isCornerIcon,
+    labelSize,
+    iconW,
+    iconH,
+    canvasBg,
+    hasCustomThemeProps,
+  } = resolveSvgThemeDefaults(rootProps);
   const diagramTitle = rootProps.diagramTitle;
-  const hasCustomThemeProps =
-    isCleanTheme ||
-    palette !== undefined ||
-    isCornerIcon ||
-    labelSize !== undefined;
-  const canvasBg = palette?.canvas ?? (isCleanTheme ? '#FFFFFF' : '#EEF2F7');
 
+  const badgeHeight = 14;
+  const arrowClearance = 11;
+  const badgeWidth = (cost: number) => ('$' + cost.toFixed(2)).length * 5.5 + 8;
+  // Reserve the footer before routing, including room for a shifted caption.
+  if (perServiceCosts) {
+    const reserveFooter = (node: ElkNode): ElkNode => {
+      if (node.children?.length) {
+        return { ...node, children: node.children.map(reserveFooter) };
+      }
+      const cost = perServiceCosts[node.id];
+      if (cost === undefined) return node;
+      const size =
+        node.properties?.labelSize ?? labelSize ?? DEFAULT_LABEL_SIZE;
+      const lineHeight = Math.max(13, Math.round(size * 1.15));
+      const captionHeight = /\s/.test(node.labels?.[0]?.text ?? '')
+        ? Math.round(lineHeight / 2) - 2 + lineHeight
+        : 4;
+      const chars = Math.min(
+        node.labels?.[0]?.text?.length ?? 0,
+        node.properties?.labelMaxChars ?? SVG_DEFAULTS.labelMaxChars
+      );
+      const width = Math.max(
+        node.width ?? 0,
+        Math.ceil(badgeWidth(cost) + 8),
+        Math.ceil(chars * size * 0.56) + 12
+      );
+      const height = Math.max(
+        node.height ?? 0,
+        10 + iconH + 9 + captionHeight + arrowClearance + 7 + badgeHeight + 4
+      );
+      return {
+        ...node,
+        width,
+        height,
+        layoutOptions: {
+          ...node.layoutOptions,
+          'elk.nodeSize.minimum': `(${width}, ${height})`,
+        },
+      };
+    };
+    graph = reserveFooter(graph);
+  }
   let layout: ElkNode;
   // the declarative layout adds layout-only structure that only ELK understands
   const source = layoutEngine === 'elk' ? graph : flattenLayoutArtifacts(graph);
@@ -2782,12 +2957,14 @@ export async function renderSvg(
     // when there are many siblings. Cross-container edges are
     // routed using absolute node positions with orthogonal paths.
 
-    const iconScaleX = Math.max(1, iconW / 42);
-    const iconScaleY = Math.max(1, iconH / 42);
-    const CONTAINER_PAD = 40; // padding inside container boundaries
-    const CONTAINER_TOP = 44; // extra top padding for label strip
-    const NODE_GAP_X = Math.round(140 * iconScaleX); // horizontal gap between children
-    const NODE_GAP_Y = Math.round(120 * iconScaleY); // vertical gap between rows
+    const iconScaleX = Math.max(1, iconW / DEFAULT_ICON_SIZE);
+    const iconScaleY = Math.max(1, iconH / DEFAULT_ICON_SIZE);
+    const CONTAINER_PAD = SVG_DEFAULTS.containerPadding; // padding inside container boundaries
+    const CONTAINER_TOP = isCornerIcon
+      ? COMPACT_DEFAULT_TOP_PADDING
+      : SVG_DEFAULTS.pillTopPadding; // top padding for label strip
+    const NODE_GAP_X = Math.round(SVG_DEFAULTS.nodeGapX * iconScaleX); // horizontal gap between children
+    const NODE_GAP_Y = Math.round(SVG_DEFAULTS.nodeGapY * iconScaleY); // vertical gap between rows
 
     // Collect ALL original edges from every level for rendering later
     const allOriginalEdges: ElkEdge[] = [];
@@ -2903,13 +3080,62 @@ export async function renderSvg(
     // child. Populated by layoutNode() as it recurses.
     const effectiveFlowRank = new Map<string, number>();
 
+    type FlowDir = 'LR' | 'RL' | 'TB' | 'BT';
+    const resolveNodeDirection = (
+      node: ElkNode,
+      inherited?: FlowDir
+    ): FlowDir | undefined => {
+      const raw = node.properties?.direction;
+      if (raw === 'LR' || raw === 'RL' || raw === 'TB' || raw === 'BT') {
+        return raw;
+      }
+      if (raw === 'vertical') return 'TB';
+      if (raw === 'horizontal') return 'LR';
+      if (node !== source) {
+        const elkDir = node.layoutOptions?.['elk.direction'];
+        if (elkDir === 'RIGHT') return 'LR';
+        if (elkDir === 'LEFT') return 'RL';
+        if (elkDir === 'DOWN') return 'TB';
+        if (elkDir === 'UP') return 'BT';
+      }
+      return inherited;
+    };
+
+    const mirrorAlongDirection = (
+      children: ElkNode[],
+      dir: FlowDir | undefined
+    ): ElkNode[] => {
+      if (children.length === 0 || (dir !== 'RL' && dir !== 'BT')) {
+        return children;
+      }
+      if (dir === 'RL') {
+        const maxRight = Math.max(
+          ...children.map((c) => (c.x ?? 0) + (c.width ?? 0))
+        );
+        return children.map((c) => ({
+          ...c,
+          x: CONTAINER_PAD + maxRight - ((c.x ?? 0) + (c.width ?? 0)),
+        }));
+      }
+      const maxBottom = Math.max(
+        ...children.map((c) => (c.y ?? 0) + (c.height ?? 0))
+      );
+      return children.map((c) => ({
+        ...c,
+        y: CONTAINER_TOP + maxBottom - ((c.y ?? 0) + (c.height ?? 0)),
+      }));
+    };
+
     /**
      * Recursively lay out a node's children.
      * Uses the core engine when there are edges between children
      * (to get proper rank-based ordering). Falls back to grid
      * layout when children are disconnected.
      */
-    const layoutNode = async (node: ElkNode): Promise<ElkNode> => {
+    const layoutNode = async (
+      node: ElkNode,
+      inheritedDir?: FlowDir
+    ): Promise<ElkNode> => {
       // Leaf node: return as-is
       if (!node.children || node.children.length === 0) {
         if (isOrthogonalLayout) {
@@ -2927,10 +3153,12 @@ export async function renderSvg(
         };
       }
 
+      const explicitDir = resolveNodeDirection(node, inheritedDir);
+
       // Container: recursively lay out children first
       let laidOutChildren: ElkNode[] = [];
       for (const child of node.children) {
-        laidOutChildren.push(await layoutNode(child));
+        laidOutChildren.push(await layoutNode(child, explicitDir));
       }
 
       if (isOrthogonalLayout) {
@@ -2992,12 +3220,12 @@ export async function renderSvg(
         (isOrthogonalLayout ||
           (laidOutChildren.length <= 12 && !hasStructuralChildren))
       ) {
-        // The orthogonal engine flows left-to-right (matching the `elk`
-        // engine's `elk.direction: RIGHT`, and typical AWS architecture
-        // diagram conventions). `custom` keeps its original top-to-bottom
-        // behavior unchanged.
+        const flowDir: FlowDir =
+          explicitDir ?? (isOrthogonalLayout ? 'LR' : 'TB');
+        const engineRankDir: 'LR' | 'TB' =
+          flowDir === 'LR' || flowDir === 'RL' ? 'LR' : 'TB';
         const engineOptions = {
-          rankdir: isOrthogonalLayout ? 'LR' : 'TB',
+          rankdir: engineRankDir,
           nodesep: NODE_GAP_X,
           ranksep: NODE_GAP_Y,
         } as const;
@@ -3053,15 +3281,17 @@ export async function renderSvg(
           return child;
         });
 
-        if (isOrthogonalLayout) {
+        if (isOrthogonalLayout && engineRankDir === 'LR') {
           positionedChildren = compactOrthogonalSiblingColumns(
             positionedChildren,
             80
           );
         }
+        positionedChildren = mirrorAlongDirection(positionedChildren, flowDir);
       } else {
-        const direction = node.properties?.direction;
-        const isVetical = direction === 'vertical';
+        const isExplicitVertical = explicitDir === 'TB' || explicitDir === 'BT';
+        const isExplicitHorizontal =
+          explicitDir === 'LR' || explicitDir === 'RL';
         // Flow Layout (Masonry) for tightly packing mixed-size items
         const isAz = (c: ElkNode) => hasCssClassToken(c, ZONE_CLASS_TOKENS);
         const azChildren = laidOutChildren.filter((c) => isAz(c));
@@ -3110,25 +3340,17 @@ export async function renderSvg(
               }
             }
           }
-          // Orthogonal favors a single vertical column over a square-ish
-          // grid for small lists of leaves (e.g. API Service 1/2/3): it
-          // reads as a clean stacked list and avoids widening the container
-          // just to fit a second/third column. Restricted to small,
-          // same-kind lists — a single column of a dozen-plus items turns
-          // into an unreasonably tall tower, and mixing in an actual
-          // container (which can be far larger than a leaf, e.g. a
-          // catch-all wrapper sitting next to a lone entry-point node)
-          // forces that tiny node into the same cramped column with no
-          // room to be positioned sensibly. Both cases fall back to the
-          // grid custom uses.
           const allLeaves = nonAzChildren.every(
             (c) => !c.children || c.children.length === 0
           );
 
-          const numCols =
-            isOrthogonalLayout && allLeaves && nonAzChildren.length <= 4
-              ? 1
-              : Math.min(Math.ceil(Math.sqrt(nonAzChildren.length)), 4);
+          const numCols = isExplicitVertical
+            ? 1
+            : isExplicitHorizontal
+              ? Math.min(nonAzChildren.length, 4)
+              : isOrthogonalLayout && allLeaves && nonAzChildren.length <= 4
+                ? 1
+                : Math.min(Math.ceil(Math.sqrt(nonAzChildren.length)), 4);
 
           // -----------------------------
           // Compute Y of every row
@@ -3151,7 +3373,6 @@ export async function renderSvg(
           }
 
           let x = 0;
-          let y = CONTAINER_TOP;
           for (const c of nonAzChildren) {
             if (c.width && c.width > maxChildWidth) {
               maxChildWidth = c.width;
@@ -3162,16 +3383,14 @@ export async function renderSvg(
             const width = isOrthogonalLayout
               ? maxChildWidth
               : (nonAzChildren[i]?.width ?? maxChildWidth);
-            const height = nonAzChildren[i]?.height ?? maxChildHeight;
 
             const colObj = {
               x: isOrthogonalLayout ? i * (maxChildWidth + NODE_GAP_X) : x,
               w: width,
-              y: isOrthogonalLayout ? CONTAINER_TOP : y,
+              y: CONTAINER_TOP,
             };
 
-            if (isVetical) y += NODE_GAP_Y + height;
-            else x += width + NODE_GAP_X;
+            x += width + NODE_GAP_X;
 
             columns.push(colObj);
           }
@@ -3185,12 +3404,8 @@ export async function renderSvg(
           }
 
           nonAzChildren.forEach((c, index) => {
-            // let minCol = columns[0] || { x: 0, w: 0, y: CONTAINER_TOP };
             const minCol = columns[index % numCols];
             const row = Math.floor(index / numCols);
-            // for (const col of columns) {
-            //   if (col.y < minCol.y) minCol = col;
-            // }
 
             colAssignment.set(c.id, minCol.x);
 
@@ -3201,8 +3416,6 @@ export async function renderSvg(
             });
 
             minCol.w = Math.max(minCol.w, c.width || 0);
-
-            // Update the height occupied by this column
             minCol.y += (c.height || 0) + NODE_GAP_Y;
 
             let currentX = 0;
@@ -3214,24 +3427,12 @@ export async function renderSvg(
         }
 
         positionedChildren = [...positionedAzs, ...positionedNonAz];
-        if (isOrthogonalLayout) {
+        if (isOrthogonalLayout && !isExplicitVertical) {
           positionedChildren = compactOrthogonalSiblingColumns(
             positionedChildren,
             80
           );
 
-          // Center each item within the width its column actually ends up
-          // using (the widest sibling that landed there), not the column's
-          // seed width (>= 400, used only for spacing multi-column grids)
-          // — centering against that notional width left a lopsided gap
-          // once the container shrank to fit the real (narrower) content,
-          // since container sizing only ever looks at where children
-          // actually are, not how wide their column was reserved to be.
-          // Done *after* compaction above: compaction groups siblings by
-          // rounded x to detect columns, and centering individual children
-          // by different amounts before that would give same-column
-          // siblings different x values, making compaction see several
-          // single-node "columns" instead of one and scattering them apart.
           const trueColWidth = new Map<number, number>();
           positionedChildren.forEach((child) => {
             const colX = colAssignment.get(child.id);
@@ -3249,20 +3450,6 @@ export async function renderSvg(
             return { ...child, x: (child.x || 0) + offset };
           });
 
-          // Re-center an isolated satellite leaf (e.g. an entry point like
-          // Users) against whichever sibling it actually connects to via a
-          // lifted real edge, instead of leaving it pinned wherever the
-          // grid packer's fill order happened to put it (typically the
-          // very top). Left alone, that produces a long, straight edge
-          // running the full height of the diagram to reach a target
-          // that's really positioned mid-way down — height with no
-          // structural meaning. Scoped to the diagram's outermost level
-          // only: that's specifically where an unreferenced entry/exit
-          // node ends up as a raw sibling of one large wrapper container
-          // (the scenario this targets), and staying out of nested
-          // containers avoids cascading repositioning through diagrams
-          // with many independent satellites at deeper levels, which was
-          // producing convoluted edge routing.
           if (node.id === 'root') {
             const siblingIds = new Set(positionedChildren.map((c) => c.id));
             const byId = new Map(positionedChildren.map((c) => [c.id, c]));
@@ -3294,13 +3481,6 @@ export async function renderSvg(
                 CONTAINER_TOP,
                 partnerCenterY - (child.height || 0) / 2
               );
-              // Only move it into a spot that's actually clear — two
-              // independently-positioned satellites (e.g. an entry point and
-              // an unrelated secrets/monitoring node) can otherwise both want
-              // roughly the same row and end up stacked on top of each other.
-              // If the exact center is taken, walk outward in both directions
-              // for the nearest clear row rather than giving up outright and
-              // falling back to the original (usually far worse) position.
               const cx = child.x || 0;
               const cw = child.width || 0;
               const ch = child.height || 0;
@@ -3331,6 +3511,12 @@ export async function renderSvg(
               if (bestY !== undefined) child.y = bestY;
             }
           }
+        }
+        if (!node.properties?.reversedByDeclarative) {
+          positionedChildren = mirrorAlongDirection(
+            positionedChildren,
+            explicitDir
+          );
         }
       }
 
@@ -3454,7 +3640,11 @@ export async function renderSvg(
         } else if (p.label && p.label.trim()) {
           const hdrW = Math.min(
             Math.max(40, p.w - 4),
-            Math.round(34 + p.label.length * ((labelSize ?? 12) * 0.58) + 12)
+            Math.round(
+              34 +
+                p.label.length * ((labelSize ?? DEFAULT_LABEL_SIZE) * 0.58) +
+                12
+            )
           );
           bounds.push({
             id: `${p.id}:title-pill`,
@@ -4054,9 +4244,12 @@ export async function renderSvg(
     }
   } else {
     const elk = new ELK();
-    layout = (await elk.layout(graph)) as ElkNode;
-    // align / justify / maxSize and routing of withheld edges
-    applyLayoutPostProcessing(layout).forEach((w) => console.warn(w));
+    const selected = await selectLayout(
+      source,
+      async (input) => (await elk.layout(input)) as ElkNode
+    );
+    layout = selected.layout;
+    selected.warnings.forEach((w) => console.warn(w));
   }
 
   // ELK output is moved into canvas coordinates with a margin (the other
@@ -4447,7 +4640,11 @@ export async function renderSvg(
           if (!labelTxt.trim()) return [];
           const hdrW = Math.min(
             Math.max(40, containerW - 4),
-            Math.round(34 + labelTxt.length * ((labelSize ?? 12) * 0.58) + 12)
+            Math.round(
+              34 +
+                labelTxt.length * ((labelSize ?? DEFAULT_LABEL_SIZE) * 0.58) +
+                12
+            )
           );
           return [
             {
@@ -4609,9 +4806,21 @@ export async function renderSvg(
           x,
           y,
           w: cw,
-          h: Math.max(34, (n.properties?.labelSize ?? labelSize ?? 12) + 20),
+          h: Math.max(
+            34,
+            (n.properties?.labelSize ?? labelSize ?? DEFAULT_LABEL_SIZE) + 20
+          ),
         });
-        if (n.properties?.borderless !== true && cw > 0 && ch > 0) {
+        const style = resolveContainerPaletteStyle(
+          n.id,
+          n.properties ?? {},
+          palette
+        );
+        const plainSubnet =
+          isCleanTheme &&
+          !style.border &&
+          String(n.properties?.cssClass).includes('aws-subnet');
+        if (!style.borderless && !plainSubnet && cw > 0 && ch > 0) {
           labelObstacles.push(
             { x, y: y + ch - 2, w: cw, h: 4 },
             { x: x - 2, y, w: 4, h: ch },
@@ -4620,7 +4829,8 @@ export async function renderSvg(
         }
       } else {
         // the caption may be wider than a narrow icon box
-        const lblPx = n.properties?.labelSize ?? labelSize ?? 11;
+        const lblPx =
+          n.properties?.labelSize ?? labelSize ?? SVG_DEFAULTS.dottedLabelSize;
         const lblW = (n.labels?.[0]?.text?.length ?? 0) * (lblPx * 0.56) + 10;
         const maxCapW = Math.max(108, (n.width || 0) + 32);
         const w = Math.max(n.width || 0, Math.min(maxCapW, lblW));
@@ -4636,6 +4846,7 @@ export async function renderSvg(
   };
   collectObstacles(layout, 0, 0);
   const placedEdgeLabels: LabelBox[] = [];
+  let crowdedLabels = 0;
 
   // Captions that an edge runs across are redrawn above the edges on a white
   // patch, so the line looks cut at the text instead of striking through it.
@@ -4694,13 +4905,27 @@ export async function renderSvg(
             const edgeLabelH = edgeLabelPx
               ? Math.max(14, Math.round(edgeLabelPx + 4))
               : 14;
+            const points = drawnPoints(s, e.properties?.routing);
+            const branch = e.properties?.labelBranch;
             const spot = placeEdgeLabel(
-              drawnPoints(s, e.properties?.routing),
+              branch === 'source'
+                ? points.slice(0, 2)
+                : branch === 'target'
+                  ? points.slice(-2)
+                  : points,
               textLen,
               labelObstacles,
               placedEdgeLabels,
+              edgeSegments,
+              { x: 0, y: 0, w: width, h: height },
               edgeLabelH
             );
+            if (
+              placedEdgeLabels.some((b) => boxesOverlap(b, spot.box)) ||
+              labelObstacles.some((b) => boxesOverlap(b, spot.box))
+            ) {
+              crowdedLabels++;
+            }
             placedEdgeLabels.push(spot.box);
             // Background rect keeps the text readable over the line
             const labelBg = isCleanTheme ? canvasBg : 'white';
@@ -4708,6 +4933,35 @@ export async function renderSvg(
             const ly = isCleanTheme ? Math.round(spot.y) : spot.y;
             const bx = isCleanTheme ? Math.round(spot.box.x) : spot.box.x;
             const by = isCleanTheme ? Math.round(spot.box.y) : spot.box.y;
+            // Keep displaced labels associated with their connection.
+            let nearest = points[0];
+            let distance = Infinity;
+            for (let i = 1; i < points.length; i++) {
+              const a = points[i - 1],
+                b = points[i];
+              const dx = b.x - a.x,
+                dy = b.y - a.y;
+              const t = Math.max(
+                0,
+                Math.min(
+                  1,
+                  ((lx - a.x) * dx + (ly - a.y) * dy) / (dx * dx + dy * dy || 1)
+                )
+              );
+              const x = a.x + t * dx,
+                y = a.y + t * dy;
+              const d = Math.hypot(
+                Math.max(0, Math.abs(lx - x) - spot.box.w / 2),
+                Math.max(0, Math.abs(ly - y) - spot.box.h / 2)
+              );
+              if (d < distance) {
+                nearest = { x, y };
+                distance = d;
+              }
+            }
+            if (nearest && distance > 14) {
+              edgeSvg += `<line x1="${nearest.x}" y1="${nearest.y}" x2="${lx}" y2="${ly}" stroke="#64748b" stroke-width="1" stroke-dasharray="2 2"/>`;
+            }
             edgeSvg += `<rect x="${bx}" y="${by}" width="${spot.box.w}" height="${spot.box.h}" rx="2" fill="${labelBg}" fill-opacity="0.85"/>`;
             edgeSvg += `<text x="${lx}" y="${ly}" class="edge-label" text-anchor="middle">${escapeXml(edgeLabel)}</text>`;
           }
@@ -4717,6 +4971,11 @@ export async function renderSvg(
     })
     .join('');
 
+  if (crowdedLabels) {
+    console.warn(
+      `[layout] ${crowdedLabels} edge label(s) overlap another label or node. Try a larger gap or shorter labels.`
+    );
+  }
   const placedLabels: { l: number; r: number; t: number; b: number }[] = [];
   let edgePathsOutput = '';
   let edgeLabelsOutput = '';
@@ -5184,7 +5443,8 @@ export async function renderSvg(
             : containerY + 16
           : containerY + 18;
         const availW = Math.max(40, containerW - (titleX - containerX) - 12);
-        const charW = (props.labelSize ?? labelSize ?? 12) * 0.58;
+        const charW =
+          (props.labelSize ?? labelSize ?? DEFAULT_LABEL_SIZE) * 0.58;
         const maxChars = Math.max(4, Math.floor(availW / charW));
         const cornerLabel =
           label.length > maxChars + 2
@@ -5348,26 +5608,6 @@ export async function renderSvg(
           font-size="16" font-weight="300">?</text>`;
       }
 
-      // ── Cost badge (bottom-right, only if cost exists) ──
-      if (cost !== undefined) {
-        const badgeTxt = `$${cost.toFixed(2)}`;
-        const badgeW = badgeTxt.length * 5.5 + 8;
-        const badgeH = 14;
-        const badgeX = absX + CARD_W - badgeW - 4;
-        const badgeY = absY + CARD_H - badgeH - 4;
-        output += `<rect
-          x="${badgeX}" y="${badgeY}"
-          width="${badgeW}" height="${badgeH}"
-          rx="3" ry="3"
-          fill="#1E293B"/>`;
-        output += `<text
-          x="${badgeX + badgeW / 2}"
-          y="${badgeY + badgeH / 2 + 1}"
-          class="cost-badge-text"
-          text-anchor="middle"
-          dominant-baseline="middle">${escapeXml(badgeTxt)}</text>`;
-      }
-
       // ── Label (1 or 2 lines, centered) ──────────────────
       // Max label width = card width minus 6px padding each side
       // The node box is only as wide as its icon; the caption may be wider.
@@ -5384,14 +5624,20 @@ export async function renderSvg(
       let line2 = '';
 
       if (label.length > maxLabelChars && words.length > 1) {
-        // Find split point that keeps both lines under maxLabelChars
-        let bestSplit = Math.ceil(words.length / 2);
+        // Minimize truncation first, then balance the two lines.
+        let bestSplit = 1;
+        let bestCost = Infinity;
         for (let s = 1; s < words.length; s++) {
           const l1 = words.slice(0, s).join(' ');
           const l2 = words.slice(s).join(' ');
-          if (l1.length <= maxLabelChars && l2.length <= maxLabelChars) {
+          const overflow =
+            Math.max(0, l1.length - maxLabelChars) +
+            Math.max(0, l2.length - maxLabelChars);
+          const cost =
+            overflow * (label.length + 1) + Math.abs(l1.length - l2.length);
+          if (cost < bestCost) {
             bestSplit = s;
-            break;
+            bestCost = cost;
           }
         }
         line1 = words.slice(0, bestSplit).join(' ');
@@ -5425,7 +5671,7 @@ export async function renderSvg(
       });
       // An arrow that ends at the icon from below has its head over the
       // caption's first line: move the caption down, clear of the head.
-      const ARROW_HEAD = 11;
+      const ARROW_HEAD = arrowClearance;
       const crossed = crossesEdge(captionBoxAt(baseLine1Y));
       const line1Y = baseLine1Y + (crossed ? ARROW_HEAD : 0);
       const line2Y = line1Y + LINE_H;
@@ -5463,6 +5709,26 @@ export async function renderSvg(
         );
       } else {
         output += captionSvg;
+      }
+
+      // ── Cost badge (centered below caption, only if cost exists) ──
+      if (cost !== undefined) {
+        const badgeTxt = `$${cost.toFixed(2)}`;
+        const badgeW = badgeWidth(cost);
+        const badgeH = badgeHeight;
+        const badgeX = absX + (CARD_W - badgeW) / 2;
+        const badgeY = (line2 ? line2Y : line1Y) + 7;
+        captionOverlays.push(`<rect
+          x="${badgeX}" y="${badgeY}"
+          width="${badgeW}" height="${badgeH}"
+          rx="3" ry="3"
+          fill="#1E293B"/>
+        <text
+          x="${badgeX + badgeW / 2}"
+          y="${badgeY + badgeH / 2 + 1}"
+          class="cost-badge-text"
+          text-anchor="middle"
+          dominant-baseline="middle">${escapeXml(badgeTxt)}</text>`);
       }
 
       const contents: string[] = node?.properties?.contents || [];
@@ -5541,7 +5807,8 @@ export async function renderSvg(
         ? '#0078D4'
         : '#8FA3BF';
   const effectiveDefaultEdgeColor =
-    palette?.edge ?? (isCleanTheme ? '#232F3E' : providerDefaultEdgeColor);
+    palette?.edge ??
+    (isCleanTheme ? DEFAULT_PALETTE.edge : providerDefaultEdgeColor);
   const customArrowMarkerDefs = Array.from(customArrowMarkers.entries())
     .map(
       ([color, markerId]) => `<marker id="${markerId}" viewBox="0 0 10 10"
@@ -5883,8 +6150,7 @@ export async function renderSvg(
     ? ` class="${svgClasses.join(' ')}"`
     : '';
 
-  let svgStyleAttr =
-    'style="width: 100%; height: auto; max-width: 100%; background-color: #EEF2F7;"';
+  let svgStyleAttr = `style="width: 100%; height: auto; max-width: 100%; background-color: ${canvasBg};"`;
   if (hasCustomThemeProps) {
     const cssVars: string[] = [`--canvas-bg: ${canvasBg};`];
     if (palette?.edge) {
@@ -5893,11 +6159,18 @@ export async function renderSvg(
       );
     } else if (isCleanTheme) {
       cssVars.push(
-        '--aws-edge: #232F3E; --gcp-edge: #232F3E; --azure-edge: #232F3E;'
+        `--aws-edge: ${DEFAULT_PALETTE.edge}; --gcp-edge: ${DEFAULT_PALETTE.edge}; --azure-edge: ${DEFAULT_PALETTE.edge};`
       );
     }
     if (palette?.text) {
       cssVars.push(`--text-900: ${palette.text}; --text-600: ${palette.text};`);
+    } else if (isCleanTheme) {
+      cssVars.push(
+        `--text-900: ${DEFAULT_PALETTE.text}; --text-600: ${DEFAULT_PALETTE.text};`
+      );
+    }
+    if (isCleanTheme && !palette?.container?.vpc?.border) {
+      cssVars.push(`--aws-vpc-border: ${SVG_DEFAULTS.vpcBorder};`);
     }
     if (labelSize !== undefined) {
       cssVars.push(

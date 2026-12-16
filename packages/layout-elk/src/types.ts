@@ -39,6 +39,8 @@ export interface ElkNode {
   y?: number;
   // Visual properties used by renderer
   properties?: {
+    adaptiveFlow?: boolean;
+    preserveOrder?: boolean;
     type?: string;
     iconPath?: string;
     description?: string;
@@ -88,8 +90,12 @@ export interface ElkNode {
     stackGap?: number;
     /** Declared horizontal gap (in px) for this container or root; compaction preserves at least this gap. */
     declaredGapX?: number;
+    /** Declared vertical gap (in px) for this container or root; compaction preserves at least this gap. */
+    declaredGapY?: number;
     /** Effective flow axis ('horizontal' | 'vertical') for root container equalization. */
     mainAxis?: 'horizontal' | 'vertical';
+    /** True when declarative layout already reversed children into visual RL/BT order. */
+    reversedByDeclarative?: boolean;
     /** Diagram title (`adac.metadata?.name`), set on root node. */
     diagramTitle?: string;
     /** Per-element `visual.style.fill` override. */
@@ -129,6 +135,8 @@ export interface ElkEdge {
   properties?: {
     /** Invisible edge that only exists to steer the layout; never rendered. */
     layoutOnly?: boolean;
+    /** Label the private branch of a shared fan route. */
+    labelBranch?: 'source' | 'target';
     /**
      * Top / bottom side an end of the edge must meet. ELK would rearrange the
      * whole node around a port, so post-layout re-attaches the end instead.

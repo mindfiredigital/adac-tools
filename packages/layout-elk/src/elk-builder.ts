@@ -1,4 +1,9 @@
 import {
+  COMPACT_CONTAINER_BOX,
+  DEFAULT_CONTAINER_BOX,
+  DEFAULT_ICON_SIZE,
+} from './layout-defaults.js';
+import {
   VPC_BOUND_TYPES,
   type AdacConfig,
 } from '@mindfiredigital/adac-validator';
@@ -12,7 +17,7 @@ import {
 } from './declarative-layout.js';
 import {
   computeLeafBoxGeometry,
-  DEFAULT_ICON_SIZE,
+  formatElkPadding,
   describeAppliedDefaults,
   normalizeLayoutOptions,
   resolveLayoutDefaults,
@@ -34,8 +39,8 @@ type AdacCloud = AdacConfig['infrastructure']['clouds'][number];
 // ── Shared ELK layout option presets ────────────────────────────────────────
 // Increased and symmetric so labels at the top of containers have breathing
 // room and nested groups don't visually crowd each other.
-const CONTAINER_PADDING = '[top=60,left=40,bottom=40,right=40]';
-const COMPACT_CONTAINER_PADDING = '[top=36,left=40,bottom=40,right=40]';
+const CONTAINER_PADDING = formatElkPadding(DEFAULT_CONTAINER_BOX);
+const COMPACT_CONTAINER_PADDING = formatElkPadding(COMPACT_CONTAINER_BOX);
 
 // Container nodes interpret their `width`/`height` as MINIMUMS thanks to
 // the MINIMUM_SIZE constraint, and grow to fit their label + children.
@@ -376,6 +381,9 @@ export async function buildElkGraph(
   const containerLayoutOptions: Record<string, string> = {
     ...CONTAINER_LAYOUT_OPTIONS,
     'elk.spacing.nodeNode': String(Math.round(50 * iconScaleMax)),
+    'elk.layered.spacing.nodeNodeBetweenLayers': String(
+      Math.round((globalLayout.edgeLabels ? 110 : 48) * iconScaleX)
+    ),
     'elk.padding':
       globalLayout.containerStyle === 'corner-icon'
         ? COMPACT_CONTAINER_PADDING
@@ -1411,7 +1419,11 @@ export async function buildElkGraph(
     layoutOptions: {
       'elk.algorithm': 'layered',
       'elk.direction': 'RIGHT',
-      'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
+      // Compound layout bypasses ELK's connected-component packing.
+      // Flat graphs have no hierarchy-crossing edges to resolve.
+      'elk.hierarchyHandling': rootChildren.some((n) => n.children?.length)
+        ? 'INCLUDE_CHILDREN'
+        : 'SEPARATE_CHILDREN',
       'elk.edgeRouting': edgeRoutingMode,
       // Keep the declared order of siblings wherever crossings do not decide it
       'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',

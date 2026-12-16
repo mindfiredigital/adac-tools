@@ -1,3 +1,26 @@
+import {
+  COMPACT_DEFAULT_TOP_PADDING,
+  DEFAULT_ICON_SIZE,
+  DEFAULT_PALETTE,
+  DEFAULT_UNIT_SIZE,
+  LAYOUT_DEFAULT_PROFILES,
+  MIN_DEFAULT_TOP_PADDING,
+  DEFAULT_PROFILE,
+  DEFAULT_DIRECTION,
+  DEFAULT_THEME,
+  DEFAULT_BACKGROUND,
+  DEFAULT_EDGE_LABELS,
+  DEFAULT_LABEL_SIZE,
+  THEME_DEFAULTS,
+} from './layout-defaults.js';
+export {
+  COMPACT_DEFAULT_TOP_PADDING,
+  DEFAULT_ICON_SIZE,
+  DEFAULT_PALETTE,
+  DEFAULT_UNIT_SIZE,
+  LAYOUT_DEFAULT_PROFILES,
+  MIN_DEFAULT_TOP_PADDING,
+} from './layout-defaults.js';
 import { deprecatedLayoutOptionWarning } from '@mindfiredigital/adac-validator';
 import type {
   AdacElementLayout,
@@ -31,8 +54,6 @@ import type {
  *                size, minSize, maxSize
  *   placement    order, position  (describe the element itself, never inherited)
  */
-
-export const DEFAULT_UNIT_SIZE = 100;
 
 export type Warn = (message: string) => void;
 
@@ -139,38 +160,6 @@ export type LayoutDefaults = Partial<
   Pick<AdacLayoutOptions, DefaultableOption>
 >;
 
-/**
- * Named default profiles for undeclared `layoutOptions` (elk only). Chosen by
- * trial over the sample corpus; see docs/DECLARATIVE_LAYOUT.md ("Defaults").
- *
- * Deliberately absent: `gap`, `edgeSpacing`, `align`, `justify` and
- * `edgeRouting` (mixed or harmful), and everything structural (`order`,
- * `position`, `wrap`, `itemsPerLine`, sizes, connection `layout`), which would
- * invent placement.
- */
-export const LAYOUT_DEFAULT_PROFILES: Record<
-  NonNullable<AdacLayoutOptions['defaults']>,
-  LayoutDefaults
-> = {
-  none: {},
-  v1: {
-    direction: 'LR',
-    // logical units: at unitSize 100, the builder's 60px title band and
-    // slightly tighter sides (30px, was 40px); see MIN_DEFAULT_TOP_PADDING
-    containerPadding: { top: 0.6, right: 0.3, bottom: 0.3, left: 0.3 },
-  },
-};
-
-/**
- * Container titles sit in the top padding band, so a *defaulted* top padding
- * never resolves below the builder's 60px, whatever the `unitSize`. A declared
- * `containerPadding` is the author's own and is used as written.
- */
-export const MIN_DEFAULT_TOP_PADDING = 60;
-
-/** Default node icon width and height in pixels. */
-export const DEFAULT_ICON_SIZE = 42;
-
 export interface ResolvedIconSize {
   width: number;
   height: number;
@@ -200,25 +189,12 @@ export function computeLeafBoxGeometry(
   labelSize?: number
 ): { width: number; height: number; implicitHeight: number } {
   const width = Math.round(iconSize.width + 10);
-  const px = labelSize ?? 12;
+  const px = labelSize ?? DEFAULT_LABEL_SIZE;
   const extraLabelH = px > 12 ? Math.round((px - 12) * 2.5) : 0;
   const height = Math.round(10 + iconSize.height + 9 + 29 + extraLabelH);
   const implicitHeight = Math.max(64, height - 10);
   return { width, height, implicitHeight };
 }
-
-/**
- * Compact top strip padding used when `containerStyle === 'corner-icon'`
- * unless `containerPadding` is explicitly declared by the author.
- */
-export const COMPACT_DEFAULT_TOP_PADDING = 36;
-
-/** Default palette applied when `theme === 'default'` (overridden by `palette`). */
-export const DEFAULT_PALETTE: AdacPalette = {
-  canvas: '#FFFFFF',
-  edge: '#232F3E',
-  text: '#232F3E',
-};
 
 /**
  * The profile for a build: the file's own `layoutOptions.defaults` first, then
@@ -242,11 +218,11 @@ export function resolveLayoutDefaults(
     }
     warn(
       `layoutOptions.defaults "${String(declared)}" is not a known profile ` +
-        `(${Object.keys(LAYOUT_DEFAULT_PROFILES).join(', ')}); using v1`
+        `(${Object.keys(LAYOUT_DEFAULT_PROFILES).join(', ')}); using ${DEFAULT_PROFILE}`
     );
-    return LAYOUT_DEFAULT_PROFILES.v1;
+    return LAYOUT_DEFAULT_PROFILES[DEFAULT_PROFILE];
   }
-  return override ?? LAYOUT_DEFAULT_PROFILES.v1;
+  return override ?? LAYOUT_DEFAULT_PROFILES[DEFAULT_PROFILE];
 }
 
 export interface NormalizedLayoutOptions {
@@ -344,16 +320,34 @@ export function normalizeLayoutOptions(
     warn(deprecatedLayoutOptionWarning('routing'));
   }
 
-  const unitSize = o.unitSize ?? o.unit ?? DEFAULT_UNIT_SIZE;
+  const unitSize =
+    typeof o.unitSize === 'number' &&
+    Number.isFinite(o.unitSize) &&
+    o.unitSize > 0
+      ? o.unitSize
+      : typeof o.unit === 'number' && Number.isFinite(o.unit) && o.unit > 0
+        ? o.unit
+        : DEFAULT_UNIT_SIZE;
   const edgeRouting = o.edgeRouting ?? o.routing;
-  const theme: AdacTheme = o.theme ?? 'default';
+  const theme: AdacTheme =
+    o.theme === 'dotted' || o.theme === 'default' ? o.theme : DEFAULT_THEME;
+  const themeDefaults = THEME_DEFAULTS[theme];
   const isDottedTheme = theme === 'dotted';
   const containerStyle: AdacContainerStyle =
-    o.containerStyle ?? (isDottedTheme ? 'pill' : 'corner-icon');
-  const labelSize: number | undefined =
-    o.labelSize ?? (isDottedTheme ? undefined : 12);
+    o.containerStyle === 'pill' || o.containerStyle === 'corner-icon'
+      ? o.containerStyle
+      : themeDefaults.containerStyle;
+  const labelSize: number | undefined = o.labelSize ?? themeDefaults.labelSize;
   const iconSize = resolveIconSize(o.iconSize);
-  const equalContainerHeights = o.equalContainerHeights ?? !isDottedTheme;
+  const equalContainerHeights =
+    o.equalContainerHeights ?? themeDefaults.equalContainerHeights;
+  const direction: AdacLayoutDirection =
+    o.direction === 'LR' ||
+    o.direction === 'RL' ||
+    o.direction === 'TB' ||
+    o.direction === 'BT'
+      ? o.direction
+      : DEFAULT_DIRECTION;
 
   const palette: AdacPalette | undefined = !isDottedTheme
     ? {
@@ -389,7 +383,7 @@ export function normalizeLayoutOptions(
   return {
     engine: o.engine,
     unitSize,
-    direction: o.direction ?? 'LR',
+    direction,
     provenance,
     gap: resolveGap(o.gap, unitSize),
     containerPadding,
@@ -400,8 +394,8 @@ export function normalizeLayoutOptions(
         ? resolveUnit(o.edgeSpacing, unitSize)
         : undefined,
     edgeRouting,
-    background: o.background ?? false,
-    edgeLabels: o.edgeLabels ?? true,
+    background: o.background ?? DEFAULT_BACKGROUND,
+    edgeLabels: o.edgeLabels ?? DEFAULT_EDGE_LABELS,
     labelMaxChars: o.labelMaxChars,
     theme,
     palette,

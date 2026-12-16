@@ -593,5 +593,27 @@ describe('layout-properties', () => {
       expect(scaledGeom.width).toBe(74);
       expect(scaledGeom.height).toBeGreaterThan(defaultGeom.height);
     });
+
+    it('falls back safely on invalid theme, containerStyle, direction, and unitSize', () => {
+      const o = normalizeLayoutOptions(
+        {
+          theme: 'unknown-theme' as never,
+          containerStyle: 'unknown-style' as never,
+          direction: 'diagonal' as never,
+          unitSize: -50,
+        },
+        undefined,
+        LAYOUT_DEFAULT_PROFILES.v1
+      );
+      expect(o.theme).toBe('default');
+      expect(o.containerStyle).toBe('corner-icon');
+      expect(o.direction).toBe('LR');
+      expect(o.unitSize).toBe(DEFAULT_UNIT_SIZE);
+      expect(o.palette).toEqual({
+        canvas: '#FFFFFF',
+        edge: '#232F3E',
+        text: '#232F3E',
+      });
+    });
   });
 });

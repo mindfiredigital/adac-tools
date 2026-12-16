@@ -478,4 +478,79 @@ connections:
     expect(largeCanvas.w).toBeGreaterThan(smallCanvas.w);
     expect(largeCanvas.h).toBeGreaterThan(smallCanvas.h);
   });
+
+  it('renders a decent SVG with inline CSS fallbacks when YAML omits all layout and style config', async () => {
+    for (const engine of ['elk', 'orthogonal', 'custom'] as const) {
+      const { svg } = await generateDiagramSvg(BASE_YAML, engine, true);
+      const dims = /<svg width="([\d.]+)" height="([\d.]+)"/.exec(svg);
+      expect(Number(dims?.[1])).toBeGreaterThan(100);
+      expect(Number(dims?.[2])).toBeGreaterThan(100);
+
+      expect(svg).toContain(
+        'class="theme-clean theme-corner-icon theme-has-label-size"'
+      );
+      expect(svg).toContain('--canvas-bg: #FFFFFF;');
+      expect(svg).toContain('--aws-edge: #232F3E;');
+      expect(svg).toContain('--text-900: #232F3E;');
+      expect(svg).toContain('--aws-vpc-border: #8C4FFF;');
+      expect(svg).toContain('--label-size: 12px;');
+      expect(svg).not.toMatch(/var\(--[a-z0-9-]+\)/);
+    }
+  });
+
+  it('resolves clean default theme, palette, and CSS fallbacks when renderSvg is called with empty properties', async () => {
+    const svg = await renderSvg(
+      {
+        id: 'root',
+        width: 400,
+        height: 240,
+        children: [
+          {
+            id: 'vpc',
+            x: 20,
+            y: 20,
+            width: 320,
+            height: 180,
+            labels: [{ text: 'Bare VPC' }],
+            properties: { type: 'container', cssClass: 'aws-vpc' },
+            children: [
+              {
+                id: 'svc',
+                x: 20,
+                y: 50,
+                width: 60,
+                height: 90,
+                labels: [{ text: 'API' }],
+                properties: { type: 'service' },
+              },
+            ],
+          },
+        ],
+        edges: [
+          {
+            id: 'e1',
+            sources: ['svc'],
+            targets: ['svc'],
+            sections: [
+              {
+                id: 's1',
+                startPoint: { x: 40, y: 70 },
+                endPoint: { x: 80, y: 70 },
+              },
+            ],
+          },
+        ],
+      },
+      'elk'
+    );
+
+    expect(svg).toContain(
+      'class="theme-clean theme-corner-icon theme-has-label-size"'
+    );
+    expect(svg).toContain('--canvas-bg: #FFFFFF;');
+    expect(svg).toContain('--aws-edge: #232F3E;');
+    expect(svg).toContain('--text-900: #232F3E;');
+    expect(svg).toContain('--aws-vpc-border: #8C4FFF;');
+    expect(svg).not.toMatch(/var\(--[a-z0-9-]+\)/);
+  });
 });

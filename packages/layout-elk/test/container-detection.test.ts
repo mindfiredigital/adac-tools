@@ -30,7 +30,11 @@ function withSize(base: AdacConfig, onlyId?: string): AdacConfig {
   const copy = structuredClone(base);
   for (const cloud of copy.infrastructure.clouds) {
     for (const service of (cloud.services ?? []) as Service[]) {
-      if (onlyId !== undefined && service.id !== onlyId) continue;
+      if (onlyId !== undefined && service.id !== onlyId) {
+        // A sample can already size other containers. Isolate this probe.
+        if (service.visual?.layout) delete service.visual.layout.size;
+        continue;
+      }
       service.visual = {
         ...service.visual,
         layout: { ...service.visual?.layout, size: { width: 1, height: 1 } },
