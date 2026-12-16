@@ -170,6 +170,99 @@ describe.each(PROFILES)(SUITE, (defaults) => {
     profile = defaults;
   });
 
+  it.each(['LR', 'RL', 'TB', 'BT'] as const)(
+    'packs independent flows without reversing %s edges',
+    async (direction) => {
+      const connections = Array.from({ length: 20 }, (_, i) => ({
+        from: 'n' + 2 * i,
+        to: 'n' + (2 * i + 1),
+      }));
+      const r = await run(
+        config(items(40), { layoutOptions: { direction }, connections })
+      );
+      expect(r.edges).toHaveLength(connections.length);
+      const { w, h } = r.box('root');
+      expect(Math.max(w / h, h / w)).toBeLessThan(5);
+      for (const { from, to } of connections) {
+        const a = r.box(from);
+        const b = r.box(to);
+        const delta =
+          direction === 'LR' || direction === 'RL' ? b.x - a.x : b.y - a.y;
+        expect(
+          delta * (direction === 'RL' || direction === 'BT' ? -1 : 1)
+        ).toBeGreaterThan(0);
+      }
+    }
+  );
+
+  it('packs 100 standalone services without overlaps', async () => {
+    const services = items(100);
+    const r = await run(config(services));
+    const { w, h } = r.box('root');
+    expect(Math.max(w / h, h / w)).toBeLessThan(4);
+    const boxes = services.map(({ id }) => r.box(id));
+    expect(
+      boxes.some((a, i) => boxes.slice(i + 1).some((b) => overlaps(a, b)))
+    ).toBe(false);
+  });
+
+  it.each(['LR', 'RL', 'TB', 'BT'] as const)(
+    'folds long paths and fans in %s without losing connections',
+    async (direction) => {
+      const vertical = direction === 'TB' || direction === 'BT';
+      const sign = direction === 'BT' || direction === 'RL' ? -1 : 1;
+      for (const shape of ['path', 'out', 'in', 'ring']) {
+        const connections = Array.from({ length: 24 }, (_, i) => ({
+          from: shape === 'out' ? 'n0' : 'n' + (shape === 'in' ? i + 1 : i),
+          to: shape === 'in' ? 'n0' : 'n' + (i + 1),
+        }));
+        if (shape === 'ring') connections.push({ from: 'n24', to: 'n0' });
+        const r = await run(
+          config(items(25), { layoutOptions: { direction }, connections })
+        );
+        expect(r.edges).toHaveLength(connections.length);
+        expect(r.layoutWarnings).toEqual([]);
+        const { w, h } = r.box('root');
+        expect(Math.max(w / h, h / w)).toBeLessThan(4);
+        for (const { points } of r.edges) {
+          const a = points[0],
+            b = points[points.length - 1];
+          if (shape === 'in' || shape === 'out' || points.length === 2) {
+            expect(sign * (vertical ? b.y - a.y : b.x - a.x)).toBeGreaterThan(
+              0
+            );
+          }
+          for (let i = 1; i < points.length; i++) {
+            const p = points[i - 1],
+              q = points[i];
+            expect(p.x === q.x || p.y === q.y).toBe(true);
+          }
+        }
+      }
+    }
+  );
+
+  it('resolves legacy container direction and gives the local layout priority', async () => {
+    const r = await run(
+      config([
+        { id: 'vpc', service: 'vpc', direction: 'vertical' },
+        {
+          id: 'sub',
+          service: 'subnet',
+          ...inVpc,
+          direction: 'TB',
+          layout: { direction: 'RL' },
+        },
+        { id: 'p', configuration: { subnets: ['sub'] } },
+        { id: 'q', configuration: { subnets: ['sub'] } },
+      ])
+    );
+    expect(
+      r.graph.children?.find((n) => n.id === 'vpc')?.properties?.direction
+    ).toBe('TB');
+    expect(leftOf(r.box('q'), r.box('p'))).toBe(true);
+  });
+
   describe('hierarchy: root → containers → nodes', () => {
     it('nests nodes inside their container without overlap', async () => {
       const r = await run(
@@ -430,6 +523,32 @@ describe.each(PROFILES)(SUITE, (defaults) => {
       // d would be first; pin it to the last layer instead
       const last = await chain({ d: { position: 'center-right' } });
       expect(leftOf(last.box('a'), last.box('d'))).toBe(true);
+    });
+
+    it('keeps nested pins and return arrows in reversed flow', async () => {
+      const r = await run(
+        config(
+          [
+            { id: 'vpc', service: 'vpc' },
+            { id: 'a', ...inVpc, layout: { position: 'center-right' } },
+            { id: 'b', ...inVpc },
+            { id: 'c', ...inVpc, layout: { position: 'center-left' } },
+          ],
+          {
+            layoutOptions: { direction: 'RL' },
+            connections: [
+              { from: 'a', to: 'b' },
+              { from: 'b', to: 'c' },
+              { from: 'c', to: 'a' },
+            ],
+          }
+        )
+      );
+      expect(leftOf(r.box('c'), r.box('b'))).toBe(true);
+      expect(leftOf(r.box('b'), r.box('a'))).toBe(true);
+      expect(r.edges).toHaveLength(3);
+      const points = r.edges.find((e) => e.id === 'c2')!.points;
+      expect(points[0].x).toBeLessThan(points[points.length - 1].x);
     });
 
     it('position places elements at the start / end of an arranged container', async () => {
@@ -784,7 +903,9 @@ describe.each(PROFILES)(SUITE, (defaults) => {
       const end = await run(config(row({ align: 'end' })));
       expect(bottom(end.box('small'))).toBeCloseTo(bottom(end.box('tall')), 0);
 
-      const center = await run(config(row({ align: 'center' })));
+      const center = await run(
+        config(row({ align: 'center' }), { layoutOptions: { theme: 'dotted' } })
+      );
       const s = center.box('small');
       const t = center.box('tall');
       // leaf nodes are centred on their icon (31px below the top of the box)
@@ -1176,6 +1297,222 @@ describe.each(PROFILES)(SUITE, (defaults) => {
       expect(vpc.layoutOptions!['elk.padding']).toBe(
         '[top=10,left=10,bottom=10,right=10]'
       );
+    });
+  });
+
+  describe('Issue #105 theme, palette, and style propagation', () => {
+    it('propagates theme, palette, containerStyle, labelSize, and diagramTitle onto rootNode.properties', async () => {
+      const g = await buildElkGraph(
+        config(
+          [
+            { id: 'vpc', service: 'vpc' },
+            { id: 'a', ...inVpc },
+          ],
+          {
+            layoutOptions: {
+              theme: 'default',
+              palette: {
+                container: { vpc: { border: '#8C4FFF' } },
+              },
+            },
+          }
+        )
+      );
+      expect(g.properties?.diagramTitle).toBe('layout');
+      expect(g.properties?.theme).toBe('default');
+      expect(g.properties?.containerStyle).toBe('corner-icon');
+      expect(g.properties?.labelSize).toBe(12);
+      expect(g.properties?.palette).toEqual({
+        canvas: '#FFFFFF',
+        edge: '#232F3E',
+        text: '#232F3E',
+        container: { vpc: { border: '#8C4FFF' } },
+      });
+
+      const vpc = g.children!.find((c) => c.id === 'vpc')!;
+      const expectedTop = profile === 'v1' ? 36 : 36;
+      const expectedSide = sidePadding();
+      expect(vpc.layoutOptions!['elk.padding']).toBe(
+        `[top=${expectedTop},left=${expectedSide},bottom=${expectedSide},right=${expectedSide}]`
+      );
+    });
+
+    it('propagates per-element visual.style and connection style/color/dashed/label', async () => {
+      const cfg = config([{ id: 'a' }, { id: 'b' }], {
+        layoutOptions: { theme: 'default' },
+        connections: [
+          {
+            from: 'a',
+            to: 'b',
+            style: 'dashed',
+            color: '#008000',
+            label: 'via VPC endpoint',
+          },
+        ],
+      });
+      cfg.infrastructure.clouds[0].services[0].visual = {
+        style: {
+          fill: '#E9F3E6',
+          border: '#2E7D32',
+          borderless: true,
+          textColor: '#1B5E20',
+          labelSize: 14,
+        },
+      };
+      const g = await buildElkGraph(cfg);
+      const find = (n: ElkNode, id: string): ElkNode | undefined =>
+        n.id === id ? n : n.children?.map((c) => find(c, id)).find((x) => x);
+      const a = find(g, 'a')!;
+      const b = find(g, 'b')!;
+      expect(a.properties).toMatchObject({
+        fill: '#E9F3E6',
+        border: '#2E7D32',
+        borderless: true,
+        textColor: '#1B5E20',
+        labelSize: 14,
+      });
+      expect(b.properties?.labelSize).toBe(12);
+
+      const edge = g.edges![0];
+      expect(edge.labels).toEqual([{ text: 'via VPC endpoint' }]);
+      expect(edge.properties).toMatchObject({
+        style: 'dashed',
+        color: '#008000',
+        dashed: true,
+      });
+    });
+
+    it('places unconfigured Public subnet before Private subnet and packs unconfigured leaf groups horizontally', async () => {
+      const cfg = config(
+        [
+          { id: 'vpc', service: 'vpc', name: 'VPC' },
+          {
+            id: 'private-subnet',
+            service: 'subnet',
+            name: 'Private subnet',
+            configuration: { vpc: 'vpc' },
+          },
+          {
+            id: 'public-subnet',
+            service: 'subnet',
+            name: 'Public subnet',
+            configuration: { vpc: 'vpc' },
+          },
+          {
+            id: 'alb',
+            service: 'alb',
+            configuration: { subnets: ['public-subnet'] },
+          },
+          {
+            id: 'nat',
+            service: 'nat-gateway',
+            configuration: { subnets: ['public-subnet'] },
+          },
+          {
+            id: 'fargate',
+            type: 'container',
+            subtype: 'group',
+            runs: ['m1', 'm2', 'm3'],
+          },
+          { id: 'm1', service: 'ecs-fargate' },
+          { id: 'm2', service: 'ecs-fargate' },
+          { id: 'm3', service: 'ecs-fargate' },
+        ],
+        {
+          connections: [
+            { from: 'alb', to: 'fargate' },
+            { from: 'fargate', to: 'nat' },
+          ],
+        }
+      );
+      cfg.infrastructure.clouds[0].services[1].runs = ['fargate'];
+      const r = await run(cfg);
+      expect(r.box('public-subnet').x).toBeLessThan(r.box('private-subnet').x);
+      // Disconnected leaf group is packed horizontally rather than a tall 1-col stack
+      expect(r.box('fargate').w).toBeGreaterThan(r.box('fargate').h);
+    });
+
+    it('places unconfigured Public subnet before Private subnet along RL, TB, and BT flows', async () => {
+      const makeCfg = (direction: 'LR' | 'RL' | 'TB' | 'BT') =>
+        config(
+          [
+            { id: 'vpc', service: 'vpc', name: 'VPC' },
+            {
+              id: 'private-subnet',
+              service: 'subnet',
+              name: 'Private subnet',
+              configuration: { vpc: 'vpc' },
+            },
+            {
+              id: 'public-subnet',
+              service: 'subnet',
+              name: 'Public subnet',
+              configuration: { vpc: 'vpc' },
+            },
+            {
+              id: 'alb',
+              service: 'alb',
+              configuration: { subnets: ['public-subnet'] },
+            },
+            {
+              id: 'ecs',
+              service: 'ecs-fargate',
+              configuration: { subnets: ['private-subnet'] },
+            },
+          ],
+          {
+            layoutOptions: { direction },
+            connections: [
+              { from: 'alb', to: 'ecs' },
+              { from: 'ecs', to: 'alb' },
+            ],
+          }
+        );
+
+      const rl = await run(makeCfg('RL'));
+      expect(rl.box('public-subnet').x).toBeGreaterThan(
+        rl.box('private-subnet').x
+      );
+
+      const tb = await run(makeCfg('TB'));
+      expect(tb.box('public-subnet').y).toBeLessThan(
+        tb.box('private-subnet').y
+      );
+
+      const bt = await run(makeCfg('BT'));
+      expect(bt.box('public-subnet').y).toBeGreaterThan(
+        bt.box('private-subnet').y
+      );
+    });
+
+    it('records resolved container mainAxis and declared direction for downstream passes', async () => {
+      const g = await buildElkGraph(
+        config(
+          [
+            { id: 'vpc', service: 'vpc', layout: { direction: 'TB' } },
+            { id: 'a', ...inVpc },
+            { id: 'b', ...inVpc },
+          ],
+          { layoutOptions: { direction: 'RL' } }
+        )
+      );
+      const vpc = g.children!.find((c) => c.id === 'vpc')!;
+      expect(g.properties?.direction).toBe('RL');
+      expect(g.properties?.mainAxis).toBe('horizontal');
+      expect(vpc.properties?.direction).toBe('TB');
+      expect(vpc.properties?.mainAxis).toBe('vertical');
+
+      const unconfigured = await buildElkGraph(
+        config([
+          { id: 'vpc', service: 'vpc' },
+          { id: 'a', ...inVpc },
+          { id: 'b', ...inVpc },
+        ])
+      );
+      const unconfVpc = unconfigured.children!.find((c) => c.id === 'vpc')!;
+      expect(unconfigured.properties?.direction).toBeUndefined();
+      expect(unconfVpc.properties?.direction).toBeUndefined();
+      expect(unconfVpc.properties?.mainAxis).toBe('horizontal');
     });
   });
 });

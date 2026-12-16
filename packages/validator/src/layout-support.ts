@@ -11,8 +11,8 @@ const NON_ELK_ENGINES: readonly AdacLayoutEngineName[] = [
 /**
  * Declarative properties that only the ELK engine honours. The other engines
  * flatten them away (so is connection `bidirectional`, see below).
- * `background`, `edgeLabels`, `labelMaxChars` and `unitSize` work on every
- * engine and are not listed.
+ * `background`, `edgeLabels`, `labelMaxChars`, `unitSize`, `theme`, `palette`,
+ * `containerStyle`, `labelSize`, and `iconSize` work on every engine and are not listed.
  */
 export const ELK_ONLY_LAYOUT_OPTIONS = [
   'direction',
@@ -23,6 +23,7 @@ export const ELK_ONLY_LAYOUT_OPTIONS = [
   'edgeSpacing',
   'edgeRouting',
   'routing', // deprecated alias of edgeRouting
+  'equalContainerHeights',
 ] as const;
 
 export const ELK_ONLY_ELEMENT_LAYOUT = [

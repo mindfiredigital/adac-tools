@@ -3,6 +3,14 @@
 // do not compile under 'skipLibCheck: false'. They stay assignable to the ELK
 // graph types, so a graph is passed to the layout engine unchanged.
 
+import type {
+  AdacBorderStyle,
+  AdacConnectionLineStyle,
+  AdacContainerStyle,
+  AdacPalette,
+  AdacTheme,
+} from '@mindfiredigital/adac-validator';
+
 export interface ElkPoint {
   x: number;
   y: number;
@@ -31,6 +39,8 @@ export interface ElkNode {
   y?: number;
   // Visual properties used by renderer
   properties?: {
+    adaptiveFlow?: boolean;
+    preserveOrder?: boolean;
     type?: string;
     iconPath?: string;
     description?: string;
@@ -44,6 +54,10 @@ export interface ElkNode {
     labelMaxChars?: number;
     /** Declared `maxSize` in pixels; ELK cannot enforce it, so it is checked after layout. */
     maxSize?: { width?: number; height?: number };
+    /** Minimum width required to display a container's own header label without clipping. */
+    contentMinWidth?: number;
+    /** True when the author explicitly set `size` or `minSize` on this node. */
+    explicitSize?: boolean;
     /** Child arrangement that is realised after layout (align / justify). */
     arrangement?: ElkArrangement;
     /**
@@ -60,6 +74,42 @@ export interface ElkNode {
     isStacked?: boolean;
     direction?: string;
     contents?: string[];
+    /** Resolved theme (`'default' | 'dotted'`), set on root node. */
+    theme?: AdacTheme;
+    /** Resolved color palette (theme defaults -> declared palette), set on root node. */
+    palette?: AdacPalette;
+    /** Resolved container header style (`'pill' | 'corner-icon'`), on root or container node. */
+    containerStyle?: AdacContainerStyle;
+    /** Resolved label font size in pixels. */
+    labelSize?: number;
+    /** Resolved global node icon dimensions in pixels, set on root node. */
+    iconSize?: { width: number; height: number };
+    /** Match heights of sibling containers in a horizontal row. */
+    equalContainerHeights?: boolean;
+    /** Declared gap (in px) along stackAxis for stacked siblings restored by post-layout. */
+    stackGap?: number;
+    /** Declared horizontal gap (in px) for this container or root; compaction preserves at least this gap. */
+    declaredGapX?: number;
+    /** Declared vertical gap (in px) for this container or root; compaction preserves at least this gap. */
+    declaredGapY?: number;
+    /** Effective flow axis ('horizontal' | 'vertical') for root container equalization. */
+    mainAxis?: 'horizontal' | 'vertical';
+    /** True when declarative layout already reversed children into visual RL/BT order. */
+    reversedByDeclarative?: boolean;
+    /** Diagram title (`adac.metadata?.name`), set on root node. */
+    diagramTitle?: string;
+    /** Per-element `visual.style.fill` override. */
+    fill?: string;
+    /** Per-element `visual.style.border` override. */
+    border?: string;
+    /** Per-element `visual.style.borderless` override. */
+    borderless?: boolean;
+    /** Per-element `visual.style.borderStyle` override. */
+    borderStyle?: AdacBorderStyle;
+    /** Per-element `visual.style.showIcon` override. */
+    showIcon?: boolean;
+    /** Per-element `visual.style.textColor` override. */
+    textColor?: string;
   };
 }
 
@@ -85,6 +135,8 @@ export interface ElkEdge {
   properties?: {
     /** Invisible edge that only exists to steer the layout; never rendered. */
     layoutOnly?: boolean;
+    /** Label the private branch of a shared fan route. */
+    labelBranch?: 'source' | 'target';
     /**
      * Top / bottom side an end of the edge must meet. ELK would rearrange the
      * whole node around a port, so post-layout re-attaches the end instead.
@@ -95,6 +147,14 @@ export interface ElkEdge {
     bidirectional?: boolean;
     /** Per-connection routing override. */
     routing?: 'orthogonal' | 'polyline' | 'splines' | 'straight';
+    /** Connection line style (`'solid' | 'dashed'`). */
+    style?: AdacConnectionLineStyle;
+    /** Connection stroke/arrow color. */
+    color?: string;
+    /** Convenience flag when `style === 'dashed'`. */
+    dashed?: boolean;
+    /** Custom legend group label for clean theme. */
+    legendLabel?: string;
   };
 }
 

@@ -1,5 +1,8 @@
 import { parseAdacFromContent } from '@mindfiredigital/adac-parser';
-import { buildElkGraph } from '@mindfiredigital/adac-layout-elk';
+import {
+  buildElkGraph,
+  DEFAULT_LAYOUT_ENGINE,
+} from '@mindfiredigital/adac-layout-elk';
 import {
   unsupportedLayoutEngineWarning,
   validateAdacConfig,
@@ -106,7 +109,10 @@ export async function generateDiagramSvg(
     // the CLI / caller override, then layoutOptions.engine, then the top-level
     // layout; ELK when none is declared (the declarative layout needs it)
     const engine = normalizeLayoutEngine(
-      layoutOverride ?? adac.layoutOptions?.engine ?? adac.layout ?? 'elk'
+      layoutOverride ??
+        adac.layoutOptions?.engine ??
+        adac.layout ??
+        DEFAULT_LAYOUT_ENGINE
     );
     // validation has already reported this when it ran
     if (!validate) {

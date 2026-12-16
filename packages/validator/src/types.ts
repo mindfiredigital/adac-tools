@@ -29,6 +29,26 @@ export interface AdacSize {
   height?: AdacDimension;
 }
 
+export type AdacTheme = 'default' | 'dotted';
+export type AdacContainerStyle = 'pill' | 'corner-icon';
+export type AdacConnectionLineStyle = 'solid' | 'dashed';
+export type AdacBorderStyle = 'solid' | 'dashed';
+export type AdacIconSize = number | { width?: number; height?: number };
+
+export interface AdacContainerPalette {
+  fill?: string;
+  border?: string;
+  borderStyle?: AdacBorderStyle;
+  borderless?: boolean;
+}
+
+export interface AdacPalette {
+  canvas?: string;
+  edge?: string;
+  text?: string;
+  container?: Record<string, AdacContainerPalette>;
+}
+
 /** Root-level layout defaults (`layoutOptions`). */
 export interface AdacLayoutOptions {
   engine?: 'elk' | 'custom' | 'orthogonal' | 'tsm';
@@ -50,6 +70,13 @@ export interface AdacLayoutOptions {
   edgeLabels?: boolean;
   /** Most characters on one line of a node label; longer labels wrap, then truncate. */
   labelMaxChars?: number;
+  theme?: AdacTheme;
+  palette?: AdacPalette;
+  containerStyle?: AdacContainerStyle;
+  labelSize?: number;
+  iconSize?: AdacIconSize;
+  /** Match heights of sibling containers in a horizontal row (default true in default theme; false in dotted theme). */
+  equalContainerHeights?: boolean;
 }
 
 /**
@@ -77,6 +104,14 @@ export interface AdacElementStyle {
   background?: boolean;
   /** Most characters on one line of this element's label. */
   labelMaxChars?: number;
+  fill?: string;
+  border?: string;
+  borderless?: boolean;
+  borderStyle?: AdacBorderStyle;
+  containerStyle?: AdacContainerStyle;
+  showIcon?: boolean;
+  textColor?: string;
+  labelSize?: number;
 }
 
 export interface AdacConnectionLayout {
@@ -209,6 +244,10 @@ export interface AdacConnection {
   type: string;
   bidirectional?: boolean;
   layout?: AdacConnectionLayout;
+  style?: AdacConnectionLineStyle;
+  color?: string;
+  label?: string;
+  legend?: string;
 }
 
 export interface AdacConfig {

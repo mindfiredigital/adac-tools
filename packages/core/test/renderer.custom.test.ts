@@ -88,7 +88,7 @@ describe('Custom Layout Engine (Renderer)', () => {
     expect(svg).toContain('id="node-n1"');
     expect(svg).toContain('id="node-n2"');
     // Check stacked and cost logic
-    expect(svg).toContain('rx="10" ry="10" fill-opacity="0.4"');
+    expect(svg).toContain('rx="0" ry="0" fill-opacity="0.4"');
     expect(svg).toContain('$45.50');
     expect(svg).toContain('$0.00');
   });

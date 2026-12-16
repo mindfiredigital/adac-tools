@@ -8,3 +8,11 @@ export {
   isLayoutOnlyEdge,
 } from './declarative-layout.js';
 export { applyLayoutPostProcessing } from './post-layout.js';
+export { selectLayout } from './layout-quality.js';
+export {
+  DEFAULT_LAYOUT_ENGINE,
+  DEFAULT_THEME,
+  DEFAULT_LABEL_SIZE,
+  THEME_DEFAULTS,
+  SVG_DEFAULTS,
+} from './layout-defaults.js';

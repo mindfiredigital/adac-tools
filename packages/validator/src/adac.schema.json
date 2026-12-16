@@ -327,6 +327,77 @@
           "minimum": 4,
           "maximum": 80,
           "description": "Most characters on one line of a node label; longer labels wrap onto a second line, then are truncated (default: fits the caption width)"
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["default", "dotted"],
+          "description": "Visual theme preset ('default' or 'dotted')"
+        },
+        "palette": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Colour palette overrides for canvas, edges, text, and containers",
+          "properties": {
+            "canvas": {
+              "type": "string",
+              "description": "Canvas background colour"
+            },
+            "edge": {
+              "type": "string",
+              "description": "Default edge stroke colour"
+            },
+            "text": {
+              "type": "string",
+              "description": "Default text colour"
+            },
+            "container": {
+              "type": "object",
+              "description": "Per-container-type fill, border, and border style overrides",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "fill": { "type": "string" },
+                  "border": { "type": "string" },
+                  "borderStyle": {
+                    "type": "string",
+                    "enum": ["solid", "dashed"]
+                  },
+                  "borderless": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        },
+        "containerStyle": {
+          "type": "string",
+          "enum": ["pill", "corner-icon"],
+          "description": "Container header style ('pill' straddling border or 'corner-icon' inside top strip)"
+        },
+        "labelSize": {
+          "type": "number",
+          "minimum": 8,
+          "maximum": 32,
+          "description": "Base font size in pixels for node and edge labels (8-32)"
+        },
+        "iconSize": {
+          "oneOf": [
+            { "type": "number", "minimum": 16, "maximum": 256 },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "width": { "type": "number", "minimum": 16, "maximum": 256 },
+                "height": { "type": "number", "minimum": 16, "maximum": 256 }
+              },
+              "anyOf": [{ "required": ["width"] }, { "required": ["height"] }]
+            }
+          ],
+          "description": "Global node icon/image dimensions in pixels (scalar or { width, height }); node boxes, containers, spacing, and canvas size adjust automatically"
+        },
+        "equalContainerHeights": {
+          "type": "boolean",
+          "description": "Match heights of sibling containers in a horizontal row (default true in default theme; false in dotted theme)"
         }
       }
     },
@@ -382,6 +453,42 @@
           "minimum": 4,
           "maximum": 80,
           "description": "Override the global label line length (characters) for this element"
+        },
+        "fill": {
+          "type": "string",
+          "description": "Override fill colour for this element"
+        },
+        "border": {
+          "type": "string",
+          "description": "Override border/stroke colour for this element"
+        },
+        "borderless": {
+          "type": "boolean",
+          "description": "Render this container without a visible border"
+        },
+        "borderStyle": {
+          "type": "string",
+          "enum": ["solid", "dashed"],
+          "description": "Override the border stroke style ('solid' or 'dashed') for this container"
+        },
+        "containerStyle": {
+          "type": "string",
+          "enum": ["pill", "corner-icon"],
+          "description": "Override the global container header style ('pill' or 'corner-icon') for this container"
+        },
+        "showIcon": {
+          "type": "boolean",
+          "description": "Show or hide the header icon for this container (false suppresses fallback icons)"
+        },
+        "textColor": {
+          "type": "string",
+          "description": "Override label text colour for this element"
+        },
+        "labelSize": {
+          "type": "number",
+          "minimum": 8,
+          "maximum": 32,
+          "description": "Override label font size in pixels (8-32) for this element"
         }
       }
     },
@@ -801,6 +908,23 @@
         },
         "layout": {
           "$ref": "#/$defs/connection_layout"
+        },
+        "style": {
+          "type": "string",
+          "enum": ["solid", "dashed"],
+          "description": "Line style for this connection ('solid' or 'dashed')"
+        },
+        "color": {
+          "type": "string",
+          "description": "Override stroke and arrowhead colour for this connection"
+        },
+        "label": {
+          "type": "string",
+          "description": "Custom display label for this connection (defaults to type when edgeLabels is enabled)"
+        },
+        "legend": {
+          "type": "string",
+          "description": "Custom legend group label for this connection style in clean theme"
         },
         "source": {
           "type": "string",

@@ -2,8 +2,16 @@ import ELK from 'elkjs';
 import {
   type ElkNode,
   type ElkEdge,
+  COMPACT_DEFAULT_TOP_PADDING,
+  DEFAULT_ICON_SIZE,
+  DEFAULT_LABEL_SIZE,
+  DEFAULT_LAYOUT_ENGINE,
+  DEFAULT_PALETTE,
+  DEFAULT_THEME,
+  SVG_DEFAULTS,
+  THEME_DEFAULTS,
   LAYOUT_LINE_TYPE,
-  applyLayoutPostProcessing,
+  selectLayout,
   isLayoutOnlyEdge,
 } from '@mindfiredigital/adac-layout-elk';
 import {
@@ -25,7 +33,7 @@ const CSS_STYLES = `
   /* ── Design Tokens ──────────────────────────────────── */
   :root {
     /* Canvas */
-    --canvas-bg:        #EEF2F7;
+    --canvas-bg:        ${SVG_DEFAULTS.dottedCanvas};
     --canvas-padding:   40px;
 
     /* Typography */
@@ -119,7 +127,7 @@ const CSS_STYLES = `
     font-variant-ligatures: none;
     text-rendering:         optimizeLegibility;
     shape-rendering:        geometricPrecision;
-    background-color:       var(--canvas-bg);
+    background-color:       var(--canvas-bg, ${SVG_DEFAULTS.dottedCanvas});
   }
 
   /* ── Canvas roots ── */
@@ -128,7 +136,7 @@ const CSS_STYLES = `
     stroke-width: 1.5px !important;
   }
   .aws-root, .gcp-root, .azure-root {
-    fill:   var(--canvas-bg);
+    fill:   var(--canvas-bg, ${SVG_DEFAULTS.dottedCanvas});
     stroke: none;
   }
 
@@ -138,33 +146,33 @@ const CSS_STYLES = `
   .aws-container { fill: none; }
 
   .aws-vpc {
-    fill:             var(--aws-vpc-bg);
-    stroke:           var(--aws-vpc-border);
+    fill:             var(--aws-vpc-bg, #F9F4FF);
+    stroke:           var(--aws-vpc-border, #7C3AED);
     stroke-dasharray: 10 5;
     stroke-width:     2px;
     filter:           url(#containerShadow);
   }
   .aws-az {
-    fill:             var(--aws-az-bg);
-    stroke:           var(--aws-az-border);
+    fill:             var(--aws-az-bg, #F8FAFC);
+    stroke:           var(--aws-az-border, #B0BACC);
     stroke-dasharray: 6 4;
     stroke-width:     1.5px;
   }
   .aws-subnet-public {
-    fill:             var(--aws-pub-bg);
-    stroke:           var(--aws-pub-border);
+    fill:             var(--aws-pub-bg, #F0FDF4);
+    stroke:           var(--aws-pub-border, #16A34A);
     stroke-dasharray: 5 3;
     stroke-width:     1.5px;
   }
   .aws-subnet-private {
-    fill:             var(--aws-priv-bg);
-    stroke:           var(--aws-priv-border);
+    fill:             var(--aws-priv-bg, #F0F9FF);
+    stroke:           var(--aws-priv-border, #0369A1);
     stroke-dasharray: 5 3;
     stroke-width:     1.5px;
   }
   .aws-compute-cluster {
-    fill:             var(--aws-cluster-bg);
-    stroke:           var(--aws-cluster-border);
+    fill:             var(--aws-cluster-bg, #FFFBEB);
+    stroke:           var(--aws-cluster-border, #D97706);
     stroke-dasharray: 6 3;
     stroke-width:     2px;
     filter:           url(#containerShadow);
@@ -172,21 +180,21 @@ const CSS_STYLES = `
 
   /* AWS Typography */
   .aws-container-label {
-    font-family:    var(--font-aws);
+    font-family:    var(--font-aws, "Amazon Ember", "Inter", "Segoe UI", system-ui, sans-serif);
     font-size:      11px;
     font-weight:    700;
-    fill:           var(--text-900);
+    fill:           var(--text-900, #0F172A);
     letter-spacing: 0.06em;
     text-transform: uppercase;
   }
   .aws-node-label {
-    font-family: var(--font-aws);
+    font-family: var(--font-aws, "Amazon Ember", "Inter", "Segoe UI", system-ui, sans-serif);
     font-size:   10px;
     font-weight: 500;
-    fill:        var(--text-600);
+    fill:        var(--text-600, #475569);
   }
   .aws-edge {
-    stroke:         var(--aws-edge);
+    stroke:         var(--aws-edge, #8FA3BF);
     stroke-width:   1.5px;
     stroke-opacity: 0.85;
     fill:           none;
@@ -194,32 +202,32 @@ const CSS_STYLES = `
 
   /* ── GCP CONTAINERS ── */
   .gcp-vpc {
-    fill:             var(--gcp-vpc-bg);
-    stroke:           var(--gcp-vpc-border);
+    fill:             var(--gcp-vpc-bg, #EEF2FF);
+    stroke:           var(--gcp-vpc-border, #1A73E8);
     stroke-dasharray: 10 5;
     stroke-width:     2px;
     filter:           url(#containerShadow);
   }
   .gcp-region {
-    fill:             var(--gcp-region-bg);
-    stroke:           var(--gcp-region-border);
+    fill:             var(--gcp-region-bg, #F0FDF4);
+    stroke:           var(--gcp-region-border, #1E8E3E);
     stroke-dasharray: 6 3;
     stroke-width:     2px;
   }
   .gcp-zone {
-    fill:             var(--gcp-zone-bg);
-    stroke:           var(--gcp-zone-border);
+    fill:             var(--gcp-zone-bg, #F5F8FF);
+    stroke:           var(--gcp-zone-border, #4285F4);
     stroke-dasharray: 4 4;
     stroke-width:     1.2px;
   }
   .gcp-subnet {
-    fill:             var(--gcp-subnet-bg);
-    stroke:           var(--gcp-subnet-border);
+    fill:             var(--gcp-subnet-bg, #EEF2FF);
+    stroke:           var(--gcp-subnet-border, #1A73E8);
     stroke-width:     1.5px;
   }
   .gcp-compute-cluster {
-    fill:             var(--gcp-cluster-bg);
-    stroke:           var(--gcp-cluster-border);
+    fill:             var(--gcp-cluster-bg, #FFF7ED);
+    stroke:           var(--gcp-cluster-border, #EA580C);
     stroke-dasharray: 5 3;
     stroke-width:     2px;
     filter:           url(#containerShadow);
@@ -227,21 +235,21 @@ const CSS_STYLES = `
 
   /* GCP Typography */
   .gcp-container-label {
-    font-family:    var(--font-gcp);
+    font-family:    var(--font-gcp, "Google Sans", "Product Sans", Roboto, system-ui, sans-serif);
     font-size:      11px;
     font-weight:    700;
-    fill:           var(--text-900);
+    fill:           var(--text-900, #0F172A);
     letter-spacing: 0.06em;
     text-transform: uppercase;
   }
   .gcp-node-label {
-    font-family: var(--font-gcp);
+    font-family: var(--font-gcp, "Google Sans", "Product Sans", Roboto, system-ui, sans-serif);
     font-size:   10px;
     font-weight: 400;
-    fill:        var(--text-600);
+    fill:        var(--text-600, #475569);
   }
   .gcp-edge {
-    stroke:         var(--gcp-edge);
+    stroke:         var(--gcp-edge, #4285F4);
     stroke-width:   1.5px;
     stroke-opacity: 0.75;
     fill:           none;
@@ -249,27 +257,27 @@ const CSS_STYLES = `
 
   /* ── Azure Containers ── */
   .azure-rg {
-    fill:             var(--azure-rg-bg);
-    stroke:           var(--azure-rg-border);
+    fill:             var(--azure-rg-bg, #EFF6FF);
+    stroke:           var(--azure-rg-border, #0078D4);
     stroke-dasharray: 10 5;
     stroke-width:     2px;
     filter:           url(#containerShadow);
   }
   .azure-subscription {
-    fill:             var(--azure-vnet-bg);
-    stroke:           var(--azure-vnet-border);
+    fill:             var(--azure-vnet-bg, #DBEAFE);
+    stroke:           var(--azure-vnet-border, #2563EB);
     stroke-dasharray: 6 3;
     stroke-width:     2px;
   }
   .azure-container {
-    fill:             var(--azure-subnet-bg);
-    stroke:           var(--azure-subnet-border);
+    fill:             var(--azure-subnet-bg, #EFF6FF);
+    stroke:           var(--azure-subnet-border, #0078D4);
     stroke-dasharray: 5 3;
     stroke-width:     1.5px;
   }
   .azure-compute-cluster {
-    fill:             var(--azure-cluster-bg);
-    stroke:           var(--azure-cluster-border);
+    fill:             var(--azure-cluster-bg, #FFF7ED);
+    stroke:           var(--azure-cluster-border, #EA580C);
     stroke-dasharray: 5 3;
     stroke-width:     2px;
     filter:           url(#containerShadow);
@@ -277,21 +285,21 @@ const CSS_STYLES = `
 
   /* Azure Typography */
   .azure-container-label {
-    font-family:    var(--font-azure);
+    font-family:    var(--font-azure, "Segoe UI", "Inter", system-ui, sans-serif);
     font-size:      11px;
     font-weight:    700;
-    fill:           var(--text-900);
+    fill:           var(--text-900, #0F172A);
     letter-spacing: 0.06em;
     text-transform: uppercase;
   }
   .azure-node-label {
-    font-family: var(--font-azure);
+    font-family: var(--font-azure, "Segoe UI", "Inter", system-ui, sans-serif);
     font-size:   10px;
     font-weight: 400;
-    fill:        var(--text-600);
+    fill:        var(--text-600, #475569);
   }
   .azure-edge {
-    stroke:         var(--azure-edge);
+    stroke:         var(--azure-edge, #0078D4);
     stroke-width:   1.5px;
     stroke-opacity: 0.70;
     fill:           none;
@@ -299,8 +307,8 @@ const CSS_STYLES = `
 
   /* ── SERVICE NODE CARDS ── */
   .node-card {
-    fill:   var(--card-bg);
-    stroke: var(--card-border);
+    fill:   var(--card-bg, #FFFFFF);
+    stroke: var(--card-border, #DDE3ED);
     stroke-width: 1px;
     filter: url(#nodeShadow);
   }
@@ -311,21 +319,21 @@ const CSS_STYLES = `
     filter:         none;
     pointer-events: all;
   }
-  .node-icon-bg-plain {
-    fill: transparent;
-  }
   .node-icon-bg {
     fill:   #F7FAFC;
     stroke: none;
   }
+  .node-icon-bg-plain {
+    fill: transparent;
+  }
 
   /* ── COMPLIANCE ── */
   .compliance-ok {
-    stroke:       var(--ok-color) !important;
+    stroke:       var(--ok-color, #16A34A) !important;
     stroke-width: 2px !important;
   }
   .compliance-fail {
-    stroke:       var(--fail-color) !important;
+    stroke:       var(--fail-color, #DC2626) !important;
     stroke-width: 2px !important;
   }
 
@@ -335,7 +343,7 @@ const CSS_STYLES = `
     rx:     4px;
   }
   .cost-badge-text {
-    font-family: var(--font-aws);
+    font-family: var(--font-aws, "Amazon Ember", "Inter", "Segoe UI", system-ui, sans-serif);
     font-size:   9px;
     font-weight: 600;
     fill:        #FFFFFF;
@@ -349,19 +357,19 @@ const CSS_STYLES = `
     rx:     6px;
   }
   .legend-title {
-    font-family: var(--font-aws);
+    font-family: var(--font-aws, "Amazon Ember", "Inter", "Segoe UI", system-ui, sans-serif);
     font-size:   12px;
     font-weight: 700;
     fill:        #0F172A;
   }
   .legend-item-text {
-    font-family: var(--font-aws);
+    font-family: var(--font-aws, "Amazon Ember", "Inter", "Segoe UI", system-ui, sans-serif);
     font-size:   10px;
     font-weight: 500;
     fill:        #475569;
   }
   .edge-label {
-    font-family: var(--font-aws);
+    font-family: var(--font-aws, "Amazon Ember", "Inter", "Segoe UI", system-ui, sans-serif);
     font-size:   9px;
     font-weight: 500;
     fill:        #475569;
@@ -382,6 +390,120 @@ const CSS_STYLES = `
       font-size: 11px;
       fill: #444;
       font-family: Arial, sans-serif;
+  }
+
+  /* ── Clean Theme and Corner-Icon Overrides ─────────────── */
+  .diagram-title {
+    font-family: var(--font-aws, "Amazon Ember", "Inter", "Segoe UI", system-ui, sans-serif);
+    font-size:   16px;
+    font-weight: 700;
+    fill:        var(--text-900, #232F3E);
+  }
+
+  svg.theme-clean .aws-vpc,
+  svg.theme-clean .aws-az,
+  svg.theme-clean .aws-compute-cluster,
+  svg.theme-clean .gcp-vpc,
+  svg.theme-clean .gcp-region,
+  svg.theme-clean .gcp-zone,
+  svg.theme-clean .gcp-compute-cluster,
+  svg.theme-clean .azure-rg,
+  svg.theme-clean .azure-vnet,
+  svg.theme-clean .azure-vpc,
+  svg.theme-clean .azure-subscription,
+  svg.theme-clean .azure-compute-cluster {
+    fill:             #FFFFFF;
+    stroke-dasharray: none;
+    stroke-width:     1px;
+    filter:           none;
+  }
+
+  svg.theme-clean .aws-vpc {
+    stroke: var(--aws-vpc-border, #8C4FFF);
+  }
+
+  svg.theme-clean .aws-container:not(.aws-subnet):not(.aws-subnet-public):not(.aws-subnet-private):not(.aws-vpc):not(.aws-az):not(.aws-compute-cluster),
+  svg.theme-clean .gcp-container:not(.gcp-subnet):not(.gcp-vpc):not(.gcp-region):not(.gcp-zone):not(.gcp-compute-cluster),
+  svg.theme-clean .azure-container:not(.azure-subnet):not(.azure-rg):not(.azure-vnet):not(.azure-vpc):not(.azure-subscription):not(.azure-compute-cluster) {
+    fill:             #FFFFFF;
+    stroke:           #CBD5E1;
+    stroke-dasharray: none;
+    stroke-width:     1px;
+    filter:           none;
+  }
+
+  svg.theme-clean .aws-subnet,
+  svg.theme-clean .aws-subnet-public,
+  svg.theme-clean .aws-subnet-private,
+  svg.theme-clean .gcp-subnet,
+  svg.theme-clean .azure-subnet {
+    stroke:           none;
+    stroke-dasharray: none;
+    stroke-width:     0;
+    filter:           none;
+  }
+
+  svg.theme-clean .aws-subnet {
+    fill: #F1F5F9;
+  }
+  svg.theme-clean .aws-subnet-public {
+    fill: #E9F3E6;
+  }
+  svg.theme-clean .aws-subnet-private {
+    fill: #E6F6F7;
+  }
+  svg.theme-clean .aws-subnet-public + .aws-container-label {
+    fill: #3F7D20;
+  }
+  svg.theme-clean .aws-subnet-private + .aws-container-label {
+    fill: #0073BB;
+  }
+  svg.theme-clean .gcp-subnet {
+    fill: #EEF2FF;
+  }
+  svg.theme-clean .azure-subnet {
+    fill: #EFF6FF;
+  }
+
+  svg.theme-clean .node-card {
+    filter: none;
+  }
+
+  svg.theme-clean .edge-label {
+    fill:      var(--text-600, #475569);
+    stroke:    var(--canvas-bg, #FFFFFF);
+    font-size: var(--edge-label-size, 11px);
+  }
+
+  svg.theme-clean .legend-item-text {
+    fill:      var(--text-600, #475569);
+    font-size: var(--edge-label-size, 11px);
+  }
+
+  svg.theme-corner-icon .aws-container-label:not(.pill-label),
+  svg.theme-corner-icon .gcp-container-label:not(.pill-label),
+  svg.theme-corner-icon .azure-container-label:not(.pill-label),
+  .corner-icon-label {
+    text-transform: none;
+    letter-spacing: 0.01em;
+    font-weight:    600;
+    font-size:      var(--container-label-size, 12px);
+  }
+
+  svg.theme-has-label-size .aws-node-label,
+  svg.theme-has-label-size .gcp-node-label,
+  svg.theme-has-label-size .azure-node-label {
+    font-size: var(--label-size, 12px);
+  }
+
+  svg.theme-has-label-size .aws-container-label,
+  svg.theme-has-label-size .gcp-container-label,
+  svg.theme-has-label-size .azure-container-label {
+    font-size: var(--container-label-size, 12px);
+  }
+
+  svg.theme-has-label-size .edge-label {
+    font-size: var(--edge-label-size, 11px);
   }
 `;
 
@@ -632,13 +754,16 @@ function placeEdgeLabel(
   points: { x: number; y: number }[],
   textLen: number,
   obstacles: LabelBox[],
-  placed: LabelBox[]
+  placed: LabelBox[],
+  segments: LabelBox[],
+  bounds: LabelBox,
+  labelHeight = 14
 ): { x: number; y: number; box: LabelBox } {
   const W = textLen + 4;
-  const H = 14;
+  const H = labelHeight;
   const boxAt = (x: number, y: number): LabelBox => ({
     x: x - W / 2,
-    y: y - 10,
+    y: y - Math.round(H * 0.7),
     w: W,
     h: H,
   });
@@ -663,15 +788,32 @@ function placeEdgeLabel(
         ? [0.5, 0.3, 0.7, 0.15, 0.85]
         : len > W + 16
           ? [0.5, 0.25, 0.75]
-          : [0.5];
+          : [0.5, 0.4, 0.6];
     for (const t of ts) {
-      const x = a.x + (b.x - a.x) * t;
-      const y = a.y + (b.y - a.y) * t - 6;
-      candidates.push({ x, y, len, fits, box: boxAt(x, y) });
+      const px = a.x + (b.x - a.x) * t;
+      const py = a.y + (b.y - a.y) * t;
+      if (!horizontal) {
+        // Centre the label vertically beside the stroke, leaving room for bends.
+        const y = py + Math.round(H * 0.7) - H / 2;
+        for (const sign of [1, -1]) {
+          const x = px + sign * (W / 2 + 5);
+          candidates.push({ x, y, len, fits, box: boxAt(x, y) });
+        }
+        continue;
+      }
+      for (const y of [py - 6, py + Math.round(H * 0.9)]) {
+        candidates.push({ x: px, y, len, fits, box: boxAt(px, y) });
+      }
     }
   }
 
+  const inside = ({ box }: Candidate) =>
+    box.x >= bounds.x &&
+    box.y >= bounds.y &&
+    box.x + box.w <= bounds.x + bounds.w &&
+    box.y + box.h <= bounds.y + bounds.h;
   const clear = (c: Candidate) =>
+    inside(c) &&
     !obstacles.some((o) => boxesOverlap(c.box, o, 2)) &&
     !placed.some((o) => boxesOverlap(c.box, o, 2));
   const longest = (list: Candidate[]) =>
@@ -680,9 +822,67 @@ function placeEdgeLabel(
       undefined
     );
 
+  const unobstructed = candidates.filter(
+    (c) => clear(c) && !segments.some((line) => boxesOverlap(c.box, line, 1))
+  );
+  // Short or tightly packed routes can have no clear midpoint. Search a
+  // bounded neighbourhood before accepting a label over a caption.
+  const nearby = () => {
+    // Prefer empty space. A label with a background over its own line
+    // remains readable when all surrounding space is occupied.
+    let fallback: Candidate | undefined;
+    for (const distance of [8, 16, 24, 32, 40, 48, 56]) {
+      for (const c of candidates) {
+        for (const [dx, dy] of [
+          [0, -distance],
+          [0, distance],
+          [-distance, 0],
+          [distance, 0],
+          [-distance, -distance],
+          [distance, -distance],
+          [-distance, distance],
+          [distance, distance],
+        ]) {
+          const x = c.x + dx,
+            y = c.y + dy;
+          const candidate = { ...c, x, y, box: boxAt(x, y) };
+          if (!clear(candidate)) continue;
+          if (!segments.some((line) => boxesOverlap(candidate.box, line, 1)))
+            return candidate;
+          fallback ??= candidate;
+        }
+      }
+    }
+    if (fallback) return fallback;
+    // Search around the nearest obstacle boundaries. A narrow pocket
+    // between captions may lie between the regular samples above.
+    for (const c of candidates) {
+      for (const o of [...obstacles, ...placed]) {
+        if (!boxesOverlap(c.box, o, 2)) continue;
+        const xs = [c.x, o.x - W / 2 - 3, o.x + o.w + W / 2 + 3];
+        const ys = [
+          c.y,
+          o.y - H + Math.round(H * 0.7) - 3,
+          o.y + o.h + Math.round(H * 0.7) + 3,
+        ];
+        for (const x of xs) {
+          for (const y of ys) {
+            if (Math.hypot(x - c.x, y - c.y) > 88) continue;
+            const candidate = { ...c, x, y, box: boxAt(x, y) };
+            if (clear(candidate)) return candidate;
+          }
+        }
+      }
+    }
+    return undefined;
+  };
   const chosen =
+    longest(unobstructed.filter((c) => c.fits)) ??
+    longest(unobstructed) ??
     longest(candidates.filter((c) => c.fits && clear(c))) ??
     longest(candidates.filter(clear)) ??
+    nearby() ??
+    longest(candidates.filter(inside)) ??
     longest(candidates);
   if (!chosen) {
     const p = points[0] ?? { x: 0, y: 0 };
@@ -2124,6 +2324,7 @@ function orthogonalSidePort(
     h: number;
     type?: string;
     label?: string;
+    hasTitlePill?: boolean;
   },
   side: OrthogonalSide,
   usage: Map<string, number>,
@@ -2174,6 +2375,7 @@ function chooseConflictAwareOrthogonalSides(
     h: number;
     type?: string;
     label?: string;
+    hasTitlePill?: boolean;
   },
   target: {
     id: string;
@@ -2183,6 +2385,7 @@ function chooseConflictAwareOrthogonalSides(
     h: number;
     type?: string;
     label?: string;
+    hasTitlePill?: boolean;
   },
   preferredSourceSide: OrthogonalSide,
   preferredTargetSide: OrthogonalSide,
@@ -2365,11 +2568,19 @@ function chooseConflictAwareOrthogonalSides(
 }
 
 function orthogonalTopPortY(
-  pos: { x: number; y: number; w: number; type?: string; label?: string },
+  pos: {
+    x: number;
+    y: number;
+    w: number;
+    type?: string;
+    label?: string;
+    hasTitlePill?: boolean;
+  },
   x: number,
   fallbackTop: number
 ) {
-  if (pos.type !== 'container') return fallbackTop;
+  if (pos.type !== 'container' || pos.hasTitlePill === false)
+    return fallbackTop;
 
   const { actualLabelW } = calculateLabelDimensions(pos.label, pos.w);
   const pillLeft = pos.x + 16;
@@ -2398,6 +2609,7 @@ function directOrthogonalConnection(
     h: number;
     type?: string;
     label?: string;
+    hasTitlePill?: boolean;
   },
   target: {
     x: number;
@@ -2406,6 +2618,7 @@ function directOrthogonalConnection(
     h: number;
     type?: string;
     label?: string;
+    hasTitlePill?: boolean;
   },
   sourceSide: OrthogonalSide,
   targetSide: OrthogonalSide,
@@ -2536,9 +2749,128 @@ function compactOrthogonalSiblingColumns(
   }));
 }
 
+function resolveContainerPaletteStyle(
+  nodeId: string,
+  props: NonNullable<ElkNode['properties']>,
+  palette?: NonNullable<ElkNode['properties']>['palette']
+): {
+  fill?: string;
+  border?: string;
+  borderless?: boolean;
+  borderStyle?: 'solid' | 'dashed';
+} {
+  let fill: string | undefined;
+  let border: string | undefined;
+  let borderless: boolean | undefined;
+  let borderStyle: 'solid' | 'dashed' | undefined;
+
+  if (palette?.container) {
+    const cssTokens =
+      typeof props.cssClass === 'string'
+        ? props.cssClass.split(/\s+/).filter(Boolean)
+        : [];
+    const candidates: string[] = [];
+    for (const token of cssTokens) {
+      candidates.push(token);
+      const stripped = token.replace(/^(aws|gcp|azure)-/, '');
+      if (stripped !== token) candidates.push(stripped);
+      if (stripped === 'compute-cluster') candidates.push('compute');
+    }
+    if (typeof props.nodeRole === 'string' && props.nodeRole) {
+      candidates.push(props.nodeRole);
+    }
+    candidates.push(nodeId);
+
+    for (const key of candidates) {
+      const entry = palette.container[key];
+      if (entry) {
+        if (entry.fill !== undefined && fill === undefined) fill = entry.fill;
+        if (entry.border !== undefined && border === undefined)
+          border = entry.border;
+        if (entry.borderStyle !== undefined && borderStyle === undefined)
+          borderStyle = entry.borderStyle;
+        if (entry.borderless !== undefined && borderless === undefined)
+          borderless = entry.borderless;
+      }
+    }
+  }
+
+  // Per-element visual.style overrides palette
+  if (props.fill !== undefined) fill = props.fill;
+  if (props.border !== undefined) border = props.border;
+  if (props.borderless !== undefined) borderless = props.borderless;
+  if (props.borderStyle !== undefined) borderStyle = props.borderStyle;
+
+  return { fill, border, borderless, borderStyle };
+}
+
+/**
+ * Resolves SVG theme, container chrome, palette, and icon defaults so both
+ * `generateDiagramSvg` and direct `renderSvg` calls degrade gracefully when
+ * layout/style configuration is omitted.
+ */
+function resolveSvgThemeDefaults(
+  rootProps: NonNullable<ElkNode['properties']>
+) {
+  const theme =
+    rootProps.theme === 'dotted' || rootProps.theme === 'default'
+      ? rootProps.theme
+      : DEFAULT_THEME;
+  const themeDefaults = THEME_DEFAULTS[theme];
+  const isDottedTheme = theme === 'dotted';
+  const isCleanTheme = !isDottedTheme;
+  const containerStyle =
+    rootProps.containerStyle === 'pill' ||
+    rootProps.containerStyle === 'corner-icon'
+      ? rootProps.containerStyle
+      : themeDefaults.containerStyle;
+  const isCornerIcon = containerStyle === 'corner-icon';
+  const labelSize = rootProps.labelSize ?? themeDefaults.labelSize;
+  const rawW = rootProps.iconSize?.width;
+  const rawH = rootProps.iconSize?.height;
+  const iconW =
+    typeof rawW === 'number' && Number.isFinite(rawW) && rawW > 0
+      ? Math.max(16, Math.min(256, rawW))
+      : DEFAULT_ICON_SIZE;
+  const iconH =
+    typeof rawH === 'number' && Number.isFinite(rawH) && rawH > 0
+      ? Math.max(16, Math.min(256, rawH))
+      : DEFAULT_ICON_SIZE;
+  const palette = isCleanTheme
+    ? {
+        ...DEFAULT_PALETTE,
+        ...rootProps.palette,
+        ...(rootProps.palette?.container
+          ? { container: { ...rootProps.palette.container } }
+          : {}),
+      }
+    : rootProps.palette;
+  const canvasBg =
+    palette?.canvas ??
+    (isCleanTheme ? DEFAULT_PALETTE.canvas : SVG_DEFAULTS.dottedCanvas);
+  const hasCustomThemeProps =
+    isCleanTheme ||
+    rootProps.palette !== undefined ||
+    isCornerIcon ||
+    labelSize !== undefined;
+  return {
+    theme,
+    isDottedTheme,
+    isCleanTheme,
+    containerStyle,
+    isCornerIcon,
+    labelSize,
+    iconW,
+    iconH,
+    palette,
+    canvasBg,
+    hasCustomThemeProps,
+  };
+}
+
 export async function renderSvg(
   graph: ElkNode,
-  layoutEngine: 'elk' | 'custom' | 'orthogonal' | 'tsm' = 'elk',
+  layoutEngine: 'elk' | 'custom' | 'orthogonal' | 'tsm' = DEFAULT_LAYOUT_ENGINE,
   complianceTooltipMap?: Record<
     string,
     { frameworks: string[]; violations: string[] }
@@ -2548,6 +2880,62 @@ export async function renderSvg(
   period: 'hourly' | 'daily' | 'monthly' | 'yearly' = 'monthly',
   iconResolver?: (iconName: string) => Promise<string | null>
 ): Promise<string> {
+  const rootProps = graph.properties ?? {};
+  const {
+    isCleanTheme,
+    palette,
+    containerStyle,
+    isCornerIcon,
+    labelSize,
+    iconW,
+    iconH,
+    canvasBg,
+    hasCustomThemeProps,
+  } = resolveSvgThemeDefaults(rootProps);
+  const diagramTitle = rootProps.diagramTitle;
+
+  const badgeHeight = 14;
+  const arrowClearance = 11;
+  const badgeWidth = (cost: number) => ('$' + cost.toFixed(2)).length * 5.5 + 8;
+  // Reserve the footer before routing, including room for a shifted caption.
+  if (perServiceCosts) {
+    const reserveFooter = (node: ElkNode): ElkNode => {
+      if (node.children?.length) {
+        return { ...node, children: node.children.map(reserveFooter) };
+      }
+      const cost = perServiceCosts[node.id];
+      if (cost === undefined) return node;
+      const size =
+        node.properties?.labelSize ?? labelSize ?? DEFAULT_LABEL_SIZE;
+      const lineHeight = Math.max(13, Math.round(size * 1.15));
+      const captionHeight = /\s/.test(node.labels?.[0]?.text ?? '')
+        ? Math.round(lineHeight / 2) - 2 + lineHeight
+        : 4;
+      const chars = Math.min(
+        node.labels?.[0]?.text?.length ?? 0,
+        node.properties?.labelMaxChars ?? SVG_DEFAULTS.labelMaxChars
+      );
+      const width = Math.max(
+        node.width ?? 0,
+        Math.ceil(badgeWidth(cost) + 8),
+        Math.ceil(chars * size * 0.56) + 12
+      );
+      const height = Math.max(
+        node.height ?? 0,
+        10 + iconH + 9 + captionHeight + arrowClearance + 7 + badgeHeight + 4
+      );
+      return {
+        ...node,
+        width,
+        height,
+        layoutOptions: {
+          ...node.layoutOptions,
+          'elk.nodeSize.minimum': `(${width}, ${height})`,
+        },
+      };
+    };
+    graph = reserveFooter(graph);
+  }
   let layout: ElkNode;
   // the declarative layout adds layout-only structure that only ELK understands
   const source = layoutEngine === 'elk' ? graph : flattenLayoutArtifacts(graph);
@@ -2569,10 +2957,14 @@ export async function renderSvg(
     // when there are many siblings. Cross-container edges are
     // routed using absolute node positions with orthogonal paths.
 
-    const CONTAINER_PAD = 40; // padding inside container boundaries
-    const CONTAINER_TOP = 44; // extra top padding for label strip
-    const NODE_GAP_X = 140; // horizontal gap between children
-    const NODE_GAP_Y = 120; // vertical gap between rows
+    const iconScaleX = Math.max(1, iconW / DEFAULT_ICON_SIZE);
+    const iconScaleY = Math.max(1, iconH / DEFAULT_ICON_SIZE);
+    const CONTAINER_PAD = SVG_DEFAULTS.containerPadding; // padding inside container boundaries
+    const CONTAINER_TOP = isCornerIcon
+      ? COMPACT_DEFAULT_TOP_PADDING
+      : SVG_DEFAULTS.pillTopPadding; // top padding for label strip
+    const NODE_GAP_X = Math.round(SVG_DEFAULTS.nodeGapX * iconScaleX); // horizontal gap between children
+    const NODE_GAP_Y = Math.round(SVG_DEFAULTS.nodeGapY * iconScaleY); // vertical gap between rows
 
     // Collect ALL original edges from every level for rendering later
     const allOriginalEdges: ElkEdge[] = [];
@@ -2688,13 +3080,62 @@ export async function renderSvg(
     // child. Populated by layoutNode() as it recurses.
     const effectiveFlowRank = new Map<string, number>();
 
+    type FlowDir = 'LR' | 'RL' | 'TB' | 'BT';
+    const resolveNodeDirection = (
+      node: ElkNode,
+      inherited?: FlowDir
+    ): FlowDir | undefined => {
+      const raw = node.properties?.direction;
+      if (raw === 'LR' || raw === 'RL' || raw === 'TB' || raw === 'BT') {
+        return raw;
+      }
+      if (raw === 'vertical') return 'TB';
+      if (raw === 'horizontal') return 'LR';
+      if (node !== source) {
+        const elkDir = node.layoutOptions?.['elk.direction'];
+        if (elkDir === 'RIGHT') return 'LR';
+        if (elkDir === 'LEFT') return 'RL';
+        if (elkDir === 'DOWN') return 'TB';
+        if (elkDir === 'UP') return 'BT';
+      }
+      return inherited;
+    };
+
+    const mirrorAlongDirection = (
+      children: ElkNode[],
+      dir: FlowDir | undefined
+    ): ElkNode[] => {
+      if (children.length === 0 || (dir !== 'RL' && dir !== 'BT')) {
+        return children;
+      }
+      if (dir === 'RL') {
+        const maxRight = Math.max(
+          ...children.map((c) => (c.x ?? 0) + (c.width ?? 0))
+        );
+        return children.map((c) => ({
+          ...c,
+          x: CONTAINER_PAD + maxRight - ((c.x ?? 0) + (c.width ?? 0)),
+        }));
+      }
+      const maxBottom = Math.max(
+        ...children.map((c) => (c.y ?? 0) + (c.height ?? 0))
+      );
+      return children.map((c) => ({
+        ...c,
+        y: CONTAINER_TOP + maxBottom - ((c.y ?? 0) + (c.height ?? 0)),
+      }));
+    };
+
     /**
      * Recursively lay out a node's children.
      * Uses the core engine when there are edges between children
      * (to get proper rank-based ordering). Falls back to grid
      * layout when children are disconnected.
      */
-    const layoutNode = async (node: ElkNode): Promise<ElkNode> => {
+    const layoutNode = async (
+      node: ElkNode,
+      inheritedDir?: FlowDir
+    ): Promise<ElkNode> => {
       // Leaf node: return as-is
       if (!node.children || node.children.length === 0) {
         if (isOrthogonalLayout) {
@@ -2705,17 +3146,19 @@ export async function renderSvg(
         }
         return {
           ...node,
-          width: node.width || 96,
-          height: node.height || 116,
+          width: node.width || Math.round(iconW + 54),
+          height: node.height || Math.round(10 + iconH + 64),
           children: [],
           edges: [],
         };
       }
 
+      const explicitDir = resolveNodeDirection(node, inheritedDir);
+
       // Container: recursively lay out children first
       let laidOutChildren: ElkNode[] = [];
       for (const child of node.children) {
-        laidOutChildren.push(await layoutNode(child));
+        laidOutChildren.push(await layoutNode(child, explicitDir));
       }
 
       if (isOrthogonalLayout) {
@@ -2777,12 +3220,12 @@ export async function renderSvg(
         (isOrthogonalLayout ||
           (laidOutChildren.length <= 12 && !hasStructuralChildren))
       ) {
-        // The orthogonal engine flows left-to-right (matching the `elk`
-        // engine's `elk.direction: RIGHT`, and typical AWS architecture
-        // diagram conventions). `custom` keeps its original top-to-bottom
-        // behavior unchanged.
+        const flowDir: FlowDir =
+          explicitDir ?? (isOrthogonalLayout ? 'LR' : 'TB');
+        const engineRankDir: 'LR' | 'TB' =
+          flowDir === 'LR' || flowDir === 'RL' ? 'LR' : 'TB';
         const engineOptions = {
-          rankdir: isOrthogonalLayout ? 'LR' : 'TB',
+          rankdir: engineRankDir,
           nodesep: NODE_GAP_X,
           ranksep: NODE_GAP_Y,
         } as const;
@@ -2793,8 +3236,8 @@ export async function renderSvg(
 
         for (const child of laidOutChildren) {
           engine.addNode(child.id, {
-            width: child.width || 96,
-            height: child.height || 116,
+            width: child.width || Math.round(iconW + 54),
+            height: child.height || Math.round(10 + iconH + 64),
           });
         }
         if (isOrthogonalLayout) {
@@ -2838,15 +3281,17 @@ export async function renderSvg(
           return child;
         });
 
-        if (isOrthogonalLayout) {
+        if (isOrthogonalLayout && engineRankDir === 'LR') {
           positionedChildren = compactOrthogonalSiblingColumns(
             positionedChildren,
             80
           );
         }
+        positionedChildren = mirrorAlongDirection(positionedChildren, flowDir);
       } else {
-        const direction = node.properties?.direction;
-        const isVetical = direction === 'vertical';
+        const isExplicitVertical = explicitDir === 'TB' || explicitDir === 'BT';
+        const isExplicitHorizontal =
+          explicitDir === 'LR' || explicitDir === 'RL';
         // Flow Layout (Masonry) for tightly packing mixed-size items
         const isAz = (c: ElkNode) => hasCssClassToken(c, ZONE_CLASS_TOKENS);
         const azChildren = laidOutChildren.filter((c) => isAz(c));
@@ -2895,25 +3340,17 @@ export async function renderSvg(
               }
             }
           }
-          // Orthogonal favors a single vertical column over a square-ish
-          // grid for small lists of leaves (e.g. API Service 1/2/3): it
-          // reads as a clean stacked list and avoids widening the container
-          // just to fit a second/third column. Restricted to small,
-          // same-kind lists — a single column of a dozen-plus items turns
-          // into an unreasonably tall tower, and mixing in an actual
-          // container (which can be far larger than a leaf, e.g. a
-          // catch-all wrapper sitting next to a lone entry-point node)
-          // forces that tiny node into the same cramped column with no
-          // room to be positioned sensibly. Both cases fall back to the
-          // grid custom uses.
           const allLeaves = nonAzChildren.every(
             (c) => !c.children || c.children.length === 0
           );
 
-          const numCols =
-            isOrthogonalLayout && allLeaves && nonAzChildren.length <= 4
-              ? 1
-              : Math.min(Math.ceil(Math.sqrt(nonAzChildren.length)), 4);
+          const numCols = isExplicitVertical
+            ? 1
+            : isExplicitHorizontal
+              ? Math.min(nonAzChildren.length, 4)
+              : isOrthogonalLayout && allLeaves && nonAzChildren.length <= 4
+                ? 1
+                : Math.min(Math.ceil(Math.sqrt(nonAzChildren.length)), 4);
 
           // -----------------------------
           // Compute Y of every row
@@ -2936,7 +3373,6 @@ export async function renderSvg(
           }
 
           let x = 0;
-          let y = CONTAINER_TOP;
           for (const c of nonAzChildren) {
             if (c.width && c.width > maxChildWidth) {
               maxChildWidth = c.width;
@@ -2947,16 +3383,14 @@ export async function renderSvg(
             const width = isOrthogonalLayout
               ? maxChildWidth
               : (nonAzChildren[i]?.width ?? maxChildWidth);
-            const height = nonAzChildren[i]?.height ?? maxChildHeight;
 
             const colObj = {
               x: isOrthogonalLayout ? i * (maxChildWidth + NODE_GAP_X) : x,
               w: width,
-              y: isOrthogonalLayout ? CONTAINER_TOP : y,
+              y: CONTAINER_TOP,
             };
 
-            if (isVetical) y += NODE_GAP_Y + height;
-            else x += width + NODE_GAP_X;
+            x += width + NODE_GAP_X;
 
             columns.push(colObj);
           }
@@ -2970,12 +3404,8 @@ export async function renderSvg(
           }
 
           nonAzChildren.forEach((c, index) => {
-            // let minCol = columns[0] || { x: 0, w: 0, y: CONTAINER_TOP };
             const minCol = columns[index % numCols];
             const row = Math.floor(index / numCols);
-            // for (const col of columns) {
-            //   if (col.y < minCol.y) minCol = col;
-            // }
 
             colAssignment.set(c.id, minCol.x);
 
@@ -2986,8 +3416,6 @@ export async function renderSvg(
             });
 
             minCol.w = Math.max(minCol.w, c.width || 0);
-
-            // Update the height occupied by this column
             minCol.y += (c.height || 0) + NODE_GAP_Y;
 
             let currentX = 0;
@@ -2999,24 +3427,12 @@ export async function renderSvg(
         }
 
         positionedChildren = [...positionedAzs, ...positionedNonAz];
-        if (isOrthogonalLayout) {
+        if (isOrthogonalLayout && !isExplicitVertical) {
           positionedChildren = compactOrthogonalSiblingColumns(
             positionedChildren,
             80
           );
 
-          // Center each item within the width its column actually ends up
-          // using (the widest sibling that landed there), not the column's
-          // seed width (>= 400, used only for spacing multi-column grids)
-          // — centering against that notional width left a lopsided gap
-          // once the container shrank to fit the real (narrower) content,
-          // since container sizing only ever looks at where children
-          // actually are, not how wide their column was reserved to be.
-          // Done *after* compaction above: compaction groups siblings by
-          // rounded x to detect columns, and centering individual children
-          // by different amounts before that would give same-column
-          // siblings different x values, making compaction see several
-          // single-node "columns" instead of one and scattering them apart.
           const trueColWidth = new Map<number, number>();
           positionedChildren.forEach((child) => {
             const colX = colAssignment.get(child.id);
@@ -3034,20 +3450,6 @@ export async function renderSvg(
             return { ...child, x: (child.x || 0) + offset };
           });
 
-          // Re-center an isolated satellite leaf (e.g. an entry point like
-          // Users) against whichever sibling it actually connects to via a
-          // lifted real edge, instead of leaving it pinned wherever the
-          // grid packer's fill order happened to put it (typically the
-          // very top). Left alone, that produces a long, straight edge
-          // running the full height of the diagram to reach a target
-          // that's really positioned mid-way down — height with no
-          // structural meaning. Scoped to the diagram's outermost level
-          // only: that's specifically where an unreferenced entry/exit
-          // node ends up as a raw sibling of one large wrapper container
-          // (the scenario this targets), and staying out of nested
-          // containers avoids cascading repositioning through diagrams
-          // with many independent satellites at deeper levels, which was
-          // producing convoluted edge routing.
           if (node.id === 'root') {
             const siblingIds = new Set(positionedChildren.map((c) => c.id));
             const byId = new Map(positionedChildren.map((c) => [c.id, c]));
@@ -3079,13 +3481,6 @@ export async function renderSvg(
                 CONTAINER_TOP,
                 partnerCenterY - (child.height || 0) / 2
               );
-              // Only move it into a spot that's actually clear — two
-              // independently-positioned satellites (e.g. an entry point and
-              // an unrelated secrets/monitoring node) can otherwise both want
-              // roughly the same row and end up stacked on top of each other.
-              // If the exact center is taken, walk outward in both directions
-              // for the nearest clear row rather than giving up outright and
-              // falling back to the original (usually far worse) position.
               const cx = child.x || 0;
               const cw = child.width || 0;
               const ch = child.height || 0;
@@ -3116,6 +3511,12 @@ export async function renderSvg(
               if (bestY !== undefined) child.y = bestY;
             }
           }
+        }
+        if (!node.properties?.reversedByDeclarative) {
+          positionedChildren = mirrorAlongDirection(
+            positionedChildren,
+            explicitDir
+          );
         }
       }
 
@@ -3174,6 +3575,7 @@ export async function renderSvg(
         type?: string;
         isStacked?: boolean;
         label?: string;
+        hasTitlePill?: boolean;
       }
     >();
     const parentChain = new Map<string, string>(); // childId -> parentId
@@ -3182,6 +3584,8 @@ export async function renderSvg(
       const ax = ox + (n.x || 0);
       const ay = oy + (n.y || 0);
       const isLeaf = !n.children || n.children.length === 0;
+      const hasTitlePill =
+        (n.properties?.containerStyle ?? containerStyle) !== 'corner-icon';
       absPositions.set(n.id, {
         id: n.id,
         x: ax,
@@ -3192,6 +3596,7 @@ export async function renderSvg(
         type: n.properties?.type,
         isStacked: n.properties?.isStacked,
         label: n.labels?.[0]?.text || '',
+        hasTitlePill,
       });
       n.children?.forEach((c) => {
         parentChain.set(c.id, n.id);
@@ -3208,6 +3613,7 @@ export async function renderSvg(
     const allObstacles: RoutingObstacle[] = Array.from(
       absPositions.values()
     ).flatMap((p) => {
+      const n = p.id === layout.id ? layout : undefined;
       const bounds: RoutingObstacle[] = [
         {
           id: p.id,
@@ -3218,17 +3624,37 @@ export async function renderSvg(
           isLeaf: p.isLeaf,
         },
       ];
+      void n;
 
       if (isOrthogonalLayout && !p.isLeaf) {
-        const pillBounds = getPillBounds(p);
-        bounds.push({
-          id: `${p.id}:title-pill`,
-          x: pillBounds.left,
-          y: p.y - 14,
-          w: pillBounds.right - pillBounds.left,
-          h: 28,
-          isLeaf: false,
-        });
+        if (!isCornerIcon) {
+          const pillBounds = getPillBounds(p);
+          bounds.push({
+            id: `${p.id}:title-pill`,
+            x: pillBounds.left,
+            y: p.y - 14,
+            w: pillBounds.right - pillBounds.left,
+            h: 28,
+            isLeaf: false,
+          });
+        } else if (p.label && p.label.trim()) {
+          const hdrW = Math.min(
+            Math.max(40, p.w - 4),
+            Math.round(
+              34 +
+                p.label.length * ((labelSize ?? DEFAULT_LABEL_SIZE) * 0.58) +
+                12
+            )
+          );
+          bounds.push({
+            id: `${p.id}:title-pill`,
+            x: p.x + 2,
+            y: p.y + 2,
+            w: hdrW,
+            h: 28,
+            isLeaf: false,
+          });
+        }
       }
 
       return bounds;
@@ -3400,7 +3826,7 @@ export async function renderSvg(
       }
 
       let srcTopAdjust = 0;
-      if (srcPos?.type === 'container') {
+      if (srcPos?.type === 'container' && srcPos.hasTitlePill !== false) {
         const bounds = getPillBounds(srcPos);
         if (
           srcCx + sOffX >= bounds.left - 5 &&
@@ -3408,10 +3834,12 @@ export async function renderSvg(
         ) {
           srcTopAdjust = -14;
         }
-      } else if (srcPos?.isStacked) srcTopAdjust = -8;
+      } else if (srcPos?.type !== 'container' && srcPos?.isStacked) {
+        srcTopAdjust = -8;
+      }
 
       let tgtTopAdjust = 0;
-      if (tgtPos?.type === 'container') {
+      if (tgtPos?.type === 'container' && tgtPos.hasTitlePill !== false) {
         const bounds = getPillBounds(tgtPos);
         if (
           tgtCx + tOffX >= bounds.left - 5 &&
@@ -3419,7 +3847,9 @@ export async function renderSvg(
         ) {
           tgtTopAdjust = -14;
         }
-      } else if (tgtPos?.isStacked) tgtTopAdjust = -8;
+      } else if (tgtPos?.type !== 'container' && tgtPos?.isStacked) {
+        tgtTopAdjust = -8;
+      }
 
       const srcBot = srcPos.y + srcPos.h;
       const srcTop = srcPos.y + srcTopAdjust;
@@ -3814,9 +4244,12 @@ export async function renderSvg(
     }
   } else {
     const elk = new ELK();
-    layout = (await elk.layout(graph)) as ElkNode;
-    // align / justify / maxSize and routing of withheld edges
-    applyLayoutPostProcessing(layout).forEach((w) => console.warn(w));
+    const selected = await selectLayout(
+      source,
+      async (input) => (await elk.layout(input)) as ElkNode
+    );
+    layout = selected.layout;
+    selected.warnings.forEach((w) => console.warn(w));
   }
 
   // ELK output is moved into canvas coordinates with a margin (the other
@@ -4146,6 +4579,44 @@ export async function renderSvg(
         existingBox.right = right;
         existingBox.bottom = bottom;
       }
+
+      // Keep edges attached to this container's border anchored on its updated visual bounds
+      for (const edge of allEdges) {
+        const isSrc = edge.sources?.includes(containerId);
+        const isTgt = edge.targets?.includes(containerId);
+        if (!isSrc && !isTgt) continue;
+        for (const section of edge.sections || []) {
+          const pts = [
+            section.startPoint,
+            ...(section.bendPoints || []),
+            section.endPoint,
+          ];
+          const snapEnd = (idx: number, neighborIdx: number) => {
+            const p = pts[idx];
+            const n = pts[neighborIdx];
+            if (!p) return;
+            if (Math.abs(p.x - original.left) <= 2) {
+              if (n && Math.abs(n.x - p.x) < 1) n.x = left;
+              p.x = left;
+            } else if (Math.abs(p.x - original.right) <= 2) {
+              if (n && Math.abs(n.x - p.x) < 1) n.x = right;
+              p.x = right;
+            }
+            if (Math.abs(p.y - original.top) <= 2) {
+              if (n && Math.abs(n.y - p.y) < 1) n.y = top;
+              p.y = top;
+            } else if (Math.abs(p.y - original.bottom) <= 2) {
+              if (n && Math.abs(n.y - p.y) < 1) n.y = bottom;
+              p.y = bottom;
+            }
+          };
+          if (isSrc && pts.length >= 2) snapEnd(0, 1);
+          if (isTgt && pts.length >= 2) snapEnd(pts.length - 1, pts.length - 2);
+          section.startPoint = pts[0];
+          section.endPoint = pts[pts.length - 1];
+          section.bendPoints = pts.slice(1, -1);
+        }
+      }
     }
 
     const renderedTitlePills: RoutingObstacle[] = Array.from(nodesMap.values())
@@ -4154,15 +4625,40 @@ export async function renderSvg(
         const containerId = containerNode.id;
         const pos = nodeAbsPos.get(containerId);
         if (!pos) return [];
+        const nodeCorner =
+          (containerNode.properties?.containerStyle ?? containerStyle) ===
+          'corner-icon';
+        const labelTxt = containerNode.labels?.[0]?.text || '';
+        if (containerNode.properties?.borderless && !labelTxt.trim()) return [];
 
         const visualBounds = orthogonalContainerVisualBounds.get(containerId);
         const containerX = visualBounds?.x ?? pos.x;
         const containerY = visualBounds?.y ?? pos.y;
         const containerW = visualBounds?.w ?? containerNode.width ?? 0;
-        const { actualLabelW } = calculateLabelDimensions(
-          containerNode.labels?.[0]?.text || '',
-          containerW
-        );
+
+        if (nodeCorner) {
+          if (!labelTxt.trim()) return [];
+          const hdrW = Math.min(
+            Math.max(40, containerW - 4),
+            Math.round(
+              34 +
+                labelTxt.length * ((labelSize ?? DEFAULT_LABEL_SIZE) * 0.58) +
+                12
+            )
+          );
+          return [
+            {
+              id: `${containerId}:rendered-title-pill`,
+              x: containerX + 2,
+              y: containerY + 2,
+              w: hdrW,
+              h: 28,
+              isLeaf: false,
+            },
+          ];
+        }
+
+        const { actualLabelW } = calculateLabelDimensions(labelTxt, containerW);
 
         return [
           {
@@ -4176,15 +4672,21 @@ export async function renderSvg(
         ];
       });
 
-    for (const edge of allEdges) {
-      for (const section of edge.sections || []) {
-        const repaired = repairOrthogonalTitlePillCollisions(
-          [section.startPoint, ...(section.bendPoints || []), section.endPoint],
-          renderedTitlePills,
-          renderedTitlePills,
-          []
-        );
-        section.bendPoints = repaired.slice(1, -1);
+    if (renderedTitlePills.length > 0) {
+      for (const edge of allEdges) {
+        for (const section of edge.sections || []) {
+          const repaired = repairOrthogonalTitlePillCollisions(
+            [
+              section.startPoint,
+              ...(section.bendPoints || []),
+              section.endPoint,
+            ],
+            renderedTitlePills,
+            renderedTitlePills,
+            []
+          );
+          section.bendPoints = repaired.slice(1, -1);
+        }
       }
     }
 
@@ -4271,6 +4773,25 @@ export async function renderSvg(
       ? 'url(#arrow-azure)'
       : 'url(#arrow)';
 
+  const customArrowMarkers = new Map<string, string>();
+  const getArrowRef = (color?: string): string => {
+    if (!color) return defaultArrow;
+    let markerId = customArrowMarkers.get(color);
+    if (!markerId) {
+      markerId = `arrow-custom-${customArrowMarkers.size}`;
+      customArrowMarkers.set(color, markerId);
+    }
+    return `url(#${markerId})`;
+  };
+  const getEdgeStyleAttr = (e: ElkEdge): string => {
+    const styles: string[] = [];
+    if (e.properties?.color) styles.push(`stroke: ${e.properties.color};`);
+    if (e.properties?.dashed || e.properties?.style === 'dashed') {
+      styles.push('stroke-dasharray: 6 4;');
+    }
+    return styles.length ? ` style="${escapeXml(styles.join(' '))}"` : '';
+  };
+
   // Text that edge labels must not cover: every leaf node (icon + caption)
   // and the title band of every container.
   const labelObstacles: LabelBox[] = [];
@@ -4279,10 +4800,40 @@ export async function renderSvg(
       y = oy + (n.y || 0);
     if (n.id !== layout.id && n.properties?.type !== LAYOUT_LINE_TYPE) {
       if (n.children && n.children.length > 0) {
-        labelObstacles.push({ x, y, w: n.width || 0, h: 34 });
+        const cw = n.width || 0;
+        const ch = n.height || 0;
+        labelObstacles.push({
+          x,
+          y,
+          w: cw,
+          h: Math.max(
+            34,
+            (n.properties?.labelSize ?? labelSize ?? DEFAULT_LABEL_SIZE) + 20
+          ),
+        });
+        const style = resolveContainerPaletteStyle(
+          n.id,
+          n.properties ?? {},
+          palette
+        );
+        const plainSubnet =
+          isCleanTheme &&
+          !style.border &&
+          String(n.properties?.cssClass).includes('aws-subnet');
+        if (!style.borderless && !plainSubnet && cw > 0 && ch > 0) {
+          labelObstacles.push(
+            { x, y: y + ch - 2, w: cw, h: 4 },
+            { x: x - 2, y, w: 4, h: ch },
+            { x: x + cw - 2, y, w: 4, h: ch }
+          );
+        }
       } else {
-        // the caption is wider than a narrow icon box
-        const w = Math.max(n.width || 0, 80);
+        // the caption may be wider than a narrow icon box
+        const lblPx =
+          n.properties?.labelSize ?? labelSize ?? SVG_DEFAULTS.dottedLabelSize;
+        const lblW = (n.labels?.[0]?.text?.length ?? 0) * (lblPx * 0.56) + 10;
+        const maxCapW = Math.max(108, (n.width || 0) + 32);
+        const w = Math.max(n.width || 0, Math.min(maxCapW, lblW));
         labelObstacles.push({
           x: x - (w - (n.width || 0)) / 2,
           y,
@@ -4295,6 +4846,7 @@ export async function renderSvg(
   };
   collectObstacles(layout, 0, 0);
   const placedEdgeLabels: LabelBox[] = [];
+  let crowdedLabels = 0;
 
   // Captions that an edge runs across are redrawn above the edges on a white
   // patch, so the line looks cut at the text instead of striking through it.
@@ -4332,28 +4884,86 @@ export async function renderSvg(
 
   const edgesOutput = (layoutEngine === 'elk' ? allEdges : [])
     .map((e) => {
+      const edgeArrow = getArrowRef(e.properties?.color);
+      const edgeStyleAttr = getEdgeStyleAttr(e);
       return (e.sections || [])
         .map((s) => {
           const d = edgePathData(s, e.properties?.routing);
           const markerStart = e.properties?.bidirectional
-            ? ` marker-start="${defaultArrow}"`
+            ? ` marker-start="${edgeArrow}"`
             : '';
-          let edgeSvg = `<path d="${d}" class="${defaultEdgeClass}"${markerStart} marker-end="${defaultArrow}"/>`;
+          let edgeSvg = `<path d="${d}" class="${defaultEdgeClass}"${edgeStyleAttr}${markerStart} marker-end="${edgeArrow}"/>`;
 
           // Add edge label if available
           const edgeLabel = e.labels?.[0]?.text;
           if (edgeLabel) {
-            const textLen = edgeLabel.length * 6.5;
+            const edgeLabelPx = labelSize
+              ? Math.max(9, labelSize - 1)
+              : undefined;
+            const textLen =
+              edgeLabel.length * (edgeLabelPx ? edgeLabelPx * 0.56 : 6.5);
+            const edgeLabelH = edgeLabelPx
+              ? Math.max(14, Math.round(edgeLabelPx + 4))
+              : 14;
+            const points = drawnPoints(s, e.properties?.routing);
+            const branch = e.properties?.labelBranch;
             const spot = placeEdgeLabel(
-              drawnPoints(s, e.properties?.routing),
+              branch === 'source'
+                ? points.slice(0, 2)
+                : branch === 'target'
+                  ? points.slice(-2)
+                  : points,
               textLen,
               labelObstacles,
-              placedEdgeLabels
+              placedEdgeLabels,
+              edgeSegments,
+              { x: 0, y: 0, w: width, h: height },
+              edgeLabelH
             );
+            if (
+              placedEdgeLabels.some((b) => boxesOverlap(b, spot.box)) ||
+              labelObstacles.some((b) => boxesOverlap(b, spot.box))
+            ) {
+              crowdedLabels++;
+            }
             placedEdgeLabels.push(spot.box);
             // Background rect keeps the text readable over the line
-            edgeSvg += `<rect x="${spot.box.x}" y="${spot.box.y}" width="${spot.box.w}" height="${spot.box.h}" rx="2" fill="white" fill-opacity="0.85"/>`;
-            edgeSvg += `<text x="${spot.x}" y="${spot.y}" class="edge-label" text-anchor="middle">${escapeXml(edgeLabel)}</text>`;
+            const labelBg = isCleanTheme ? canvasBg : 'white';
+            const lx = isCleanTheme ? Math.round(spot.x) : spot.x;
+            const ly = isCleanTheme ? Math.round(spot.y) : spot.y;
+            const bx = isCleanTheme ? Math.round(spot.box.x) : spot.box.x;
+            const by = isCleanTheme ? Math.round(spot.box.y) : spot.box.y;
+            // Keep displaced labels associated with their connection.
+            let nearest = points[0];
+            let distance = Infinity;
+            for (let i = 1; i < points.length; i++) {
+              const a = points[i - 1],
+                b = points[i];
+              const dx = b.x - a.x,
+                dy = b.y - a.y;
+              const t = Math.max(
+                0,
+                Math.min(
+                  1,
+                  ((lx - a.x) * dx + (ly - a.y) * dy) / (dx * dx + dy * dy || 1)
+                )
+              );
+              const x = a.x + t * dx,
+                y = a.y + t * dy;
+              const d = Math.hypot(
+                Math.max(0, Math.abs(lx - x) - spot.box.w / 2),
+                Math.max(0, Math.abs(ly - y) - spot.box.h / 2)
+              );
+              if (d < distance) {
+                nearest = { x, y };
+                distance = d;
+              }
+            }
+            if (nearest && distance > 14) {
+              edgeSvg += `<line x1="${nearest.x}" y1="${nearest.y}" x2="${lx}" y2="${ly}" stroke="#64748b" stroke-width="1" stroke-dasharray="2 2"/>`;
+            }
+            edgeSvg += `<rect x="${bx}" y="${by}" width="${spot.box.w}" height="${spot.box.h}" rx="2" fill="${labelBg}" fill-opacity="0.85"/>`;
+            edgeSvg += `<text x="${lx}" y="${ly}" class="edge-label" text-anchor="middle">${escapeXml(edgeLabel)}</text>`;
           }
           return edgeSvg;
         })
@@ -4361,6 +4971,11 @@ export async function renderSvg(
     })
     .join('');
 
+  if (crowdedLabels) {
+    console.warn(
+      `[layout] ${crowdedLabels} edge label(s) overlap another label or node. Try a larger gap or shorter labels.`
+    );
+  }
   const placedLabels: { l: number; r: number; t: number; b: number }[] = [];
   let edgePathsOutput = '';
   let edgeLabelsOutput = '';
@@ -4459,7 +5074,9 @@ export async function renderSvg(
       const finalClass = edgeClass
         ? `${edgeClass} ${defaultEdgeClass}`
         : defaultEdgeClass;
-      edgePathsOutput += `<path d="${d}" class="${finalClass}" marker-end="${defaultArrow}"/>`;
+      const edgeArrow = getArrowRef(e.properties?.color);
+      const edgeStyleAttr = getEdgeStyleAttr(e);
+      edgePathsOutput += `<path d="${d}" class="${finalClass}"${edgeStyleAttr} marker-end="${edgeArrow}"/>`;
 
       // Add edge label if available
       const edgeLabel = e.labels?.[0]?.text;
@@ -4727,49 +5344,160 @@ export async function renderSvg(
         : '';
       if (complianceClass) rectClass += ` ${complianceClass}`;
 
-      const r = 14; // corner radius — consistent across all containers
+      const r = isCleanTheme ? 0 : 14; // sharp corners in clean theme; 14px in default
+
+      const {
+        fill: resolvedFill,
+        border: resolvedBorder,
+        borderless,
+        borderStyle: resolvedBorderStyle,
+      } = resolveContainerPaletteStyle(nodeId, props, palette);
+      const nodeCornerIcon =
+        (props.containerStyle ?? containerStyle) === 'corner-icon';
+      const containerStyles: string[] = [];
+      if (resolvedFill !== undefined)
+        containerStyles.push(`fill: ${resolvedFill};`);
+      if (borderless === true) {
+        containerStyles.push('stroke: none; stroke-width: 0;');
+      } else if (
+        resolvedBorder !== undefined ||
+        resolvedBorderStyle !== undefined
+      ) {
+        if (resolvedBorder !== undefined) {
+          containerStyles.push(
+            `stroke: ${resolvedBorder}; stroke-width: ${isCleanTheme ? '1px' : '1.5px'};`
+          );
+        }
+        if (resolvedBorderStyle === 'dashed') {
+          containerStyles.push('stroke-dasharray: 5 3;');
+        } else if (
+          resolvedBorderStyle === 'solid' ||
+          resolvedBorder !== undefined
+        ) {
+          containerStyles.push('stroke-dasharray: none;');
+        }
+      }
+      const containerStyleAttr = containerStyles.length
+        ? ` style="${escapeXml(containerStyles.join(' '))}"`
+        : '';
 
       // 1. Container background + border
+      const crispAttr = isCleanTheme ? ' shape-rendering="crispEdges"' : '';
       output += `<rect x="${containerX}" y="${containerY}"
         width="${containerW}" height="${containerH}"
-        class="${rectClass}"
+        class="${rectClass}"${containerStyleAttr}${crispAttr}
         rx="${r}" ry="${r}"/>`;
 
-      // 2. Label pill — standalone overlapping pill at the top-left
-      const pillH = 28;
-      const pillR = 14;
+      const defaultCleanTitleColor = isCleanTheme
+        ? css.includes('aws-subnet-public')
+          ? '#3F7D20'
+          : css.includes('aws-subnet-private')
+            ? '#0073BB'
+            : css.includes('aws-vpc')
+              ? (resolvedBorder ?? '#8C4FFF')
+              : resolvedBorder
+        : undefined;
+      const effectiveTitleColor = props.textColor ?? defaultCleanTitleColor;
 
-      const { displayLabel, actualLabelW } = calculateLabelDimensions(
-        label,
-        containerW
-      );
+      const titleTextStyles: string[] = [];
+      if (effectiveTitleColor) {
+        titleTextStyles.push(`fill: ${effectiveTitleColor};`);
+      }
+      if (props.labelSize !== undefined) {
+        titleTextStyles.push(`font-size: ${props.labelSize}px;`);
+      }
+      const titleTextStyleAttr = titleTextStyles.length
+        ? ` style="${escapeXml(titleTextStyles.join(' '))}"`
+        : '';
 
-      output += `<rect x="${containerX + 16}" y="${containerY - pillR}"
-        width="${actualLabelW}" height="${pillH}"
-        rx="${pillR}" ry="${pillR}"
-        class="${rectClass} title-pill"/>`;
-
-      output += `<text
-        x="${containerX + 16 + actualLabelW / 2}" y="${containerY - pillR + pillH / 2}"
-        class="${labelCls}"
-        text-anchor="middle"
-        dominant-baseline="middle">${escapeXml(displayLabel)}</text>`;
-
-      // 4. Provider icon (top-right corner, 20×20)
-      if (props.iconPath) {
-        const iconUri = await getIconDataUri({ path: props.iconPath });
+      if (nodeCornerIcon) {
+        // 2. Corner-icon header: top-left icon + mixed-case title beside it in the top strip
+        const hideHeaderIcon =
+          props.showIcon === false || (borderless === true && !label.trim());
+        let iconUri: string | null = null;
+        if (!hideHeaderIcon && props.iconPath) {
+          iconUri = await getIconDataUri({ path: props.iconPath });
+        }
+        const iconSize = isCleanTheme ? 24 : 20;
+        const iconX = isCleanTheme ? containerX : containerX + 12;
+        const iconY = isCleanTheme ? containerY : containerY + 8;
         if (iconUri) {
           legendKeepOut.push({
-            x: containerX + containerW - 28,
-            y: containerY + 6,
-            w: 20,
-            h: 20,
+            x: iconX,
+            y: iconY,
+            w: iconSize,
+            h: iconSize,
           });
           output += `<image
             href="${iconUri}"
-            x="${containerX + containerW - 28}" y="${containerY + 6}"
-            width="20" height="20"
+            x="${iconX}" y="${iconY}"
+            width="${iconSize}" height="${iconSize}"
             preserveAspectRatio="xMidYMid meet"/>`;
+        }
+        const titleX = iconUri
+          ? iconX + iconSize + 8
+          : containerX + (isCleanTheme ? 12 : 14);
+        const titleY = isCleanTheme
+          ? iconUri
+            ? containerY + iconSize / 2 + 1
+            : containerY + 16
+          : containerY + 18;
+        const availW = Math.max(40, containerW - (titleX - containerX) - 12);
+        const charW =
+          (props.labelSize ?? labelSize ?? DEFAULT_LABEL_SIZE) * 0.58;
+        const maxChars = Math.max(4, Math.floor(availW / charW));
+        const cornerLabel =
+          label.length > maxChars + 2
+            ? label.substring(0, maxChars).trim() + '…'
+            : label;
+        const cornerLabelCls = !isCornerIcon
+          ? `${labelCls} corner-icon-label`
+          : labelCls;
+        output += `<text
+          x="${titleX}" y="${titleY}"
+          class="${cornerLabelCls}"${titleTextStyleAttr}
+          text-anchor="start"
+          dominant-baseline="middle">${escapeXml(cornerLabel)}</text>`;
+      } else {
+        // 2. Label pill — standalone overlapping pill at the top-left
+        const pillH = 28;
+        const pillR = 14;
+
+        const { displayLabel, actualLabelW } = calculateLabelDimensions(
+          label,
+          containerW
+        );
+
+        output += `<rect x="${containerX + 16}" y="${containerY - pillR}"
+          width="${actualLabelW}" height="${pillH}"
+          rx="${pillR}" ry="${pillR}"
+          class="${rectClass} title-pill"${containerStyleAttr}/>`;
+
+        const pillLabelCls = isCornerIcon ? `${labelCls} pill-label` : labelCls;
+        output += `<text
+          x="${containerX + 16 + actualLabelW / 2}" y="${containerY - pillR + pillH / 2}"
+          class="${pillLabelCls}"${titleTextStyleAttr}
+          text-anchor="middle"
+          dominant-baseline="middle">${escapeXml(displayLabel)}</text>`;
+
+        // 4. Provider icon (top-right corner, 20×20)
+        const hideHeaderIcon =
+          props.showIcon === false || (borderless === true && !label.trim());
+        if (!hideHeaderIcon && props.iconPath) {
+          const iconUri = await getIconDataUri({ path: props.iconPath });
+          if (iconUri) {
+            legendKeepOut.push({
+              x: containerX + containerW - 28,
+              y: containerY + 6,
+              w: 20,
+              h: 20,
+            });
+            output += `<image
+              href="${iconUri}"
+              x="${containerX + containerW - 28}" y="${containerY + 6}"
+              width="20" height="20"
+              preserveAspectRatio="xMidYMid meet"/>`;
+          }
         }
       }
     } else {
@@ -4781,18 +5509,24 @@ export async function renderSvg(
         : '';
 
       // ── Constants ──────────────────────────────────────
-      const ICON_SIZE = 42; // icon image size in px
+      const ICON_W = iconW; // icon image width in px
+      const ICON_H = iconH; // icon image height in px
       const ICON_BG_PAD = 5; // padding around icon background
       const CARD_W = nw;
-      const CAPTION_W = Math.max(nw, 80);
+      const CAPTION_W = Math.max(
+        nw,
+        isCleanTheme ? Math.max(108, nw + 32) : Math.max(80, nw + 20)
+      );
       const CARD_H = nh;
+      const cardR = isCleanTheme ? 0 : 10;
+      const iconBgR = isCleanTheme ? 0 : 8;
 
       // Icon centered horizontally
-      const iconX = absX + Math.round((CARD_W - ICON_SIZE) / 2);
+      const iconX = absX + Math.round((CARD_W - ICON_W) / 2);
       // Icon top margin: 10px from top of card
       const iconY = absY + 10;
-      // Label starts 8px below icon bottom
-      const labelStartY = iconY + ICON_SIZE + 9;
+      // Label starts 9px below icon bottom
+      const labelStartY = iconY + ICON_H + 9;
 
       // Provider detection for label class
       const rootCss = (layout.properties?.cssClass || '') as string;
@@ -4815,17 +5549,28 @@ export async function renderSvg(
         output += `<rect x="${absX + 8}" y="${absY - 8}"
           width="${CARD_W}" height="${CARD_H}"
           class="${cardClass}"
-          rx="10" ry="10" fill-opacity="0.4" stroke-opacity="0.4"/>`;
+          rx="${cardR}" ry="${cardR}" fill-opacity="0.4" stroke-opacity="0.4"/>`;
         output += `<rect x="${absX + 4}" y="${absY - 4}"
           width="${CARD_W}" height="${CARD_H}"
           class="${cardClass}"
-          rx="10" ry="10" fill-opacity="0.7" stroke-opacity="0.7"/>`;
+          rx="${cardR}" ry="${cardR}" fill-opacity="0.7" stroke-opacity="0.7"/>`;
       }
+
+      const leafStyles: string[] = [];
+      if (props.fill !== undefined) leafStyles.push(`fill: ${props.fill};`);
+      if (props.borderless === true) {
+        leafStyles.push('stroke: none;');
+      } else if (props.border !== undefined) {
+        leafStyles.push(`stroke: ${props.border}; stroke-width: 1px;`);
+      }
+      const leafStyleAttr = leafStyles.length
+        ? ` style="${escapeXml(leafStyles.join(' '))}"`
+        : '';
 
       output += `<rect x="${absX}" y="${absY}"
         width="${CARD_W}" height="${CARD_H}"
-        class="${cardClass}"
-        rx="10" ry="10"/>`;
+        class="${cardClass}"${leafStyleAttr}
+        rx="${cardR}" ry="${cardR}"/>`;
 
       // ── Icon ─────────────────────────────────────────────
       const iconUri = await getIconDataUri({ path: props.iconPath });
@@ -4835,27 +5580,27 @@ export async function renderSvg(
         output += `<rect 
           x="${iconX - ICON_BG_PAD}" 
           y="${iconY - ICON_BG_PAD}" 
-          width="${ICON_SIZE + ICON_BG_PAD * 2}" 
-          height="${ICON_SIZE + ICON_BG_PAD * 2}" 
-          rx="8" ry="8" 
+          width="${ICON_W + ICON_BG_PAD * 2}" 
+          height="${ICON_H + ICON_BG_PAD * 2}" 
+          rx="${iconBgR}" ry="${iconBgR}" 
           class="node-icon-bg${hasBackground ? '' : ' node-icon-bg-plain'}"/>`;
         output += `<image 
           href="${iconUri}" 
           x="${iconX}" y="${iconY}" 
-          width="${ICON_SIZE}" height="${ICON_SIZE}"
+          width="${ICON_W}" height="${ICON_H}"
           preserveAspectRatio="xMidYMid meet"/>`;
       } else {
         // Fallback placeholder when no icon
         output += `<rect
           x="${iconX}" y="${iconY}"
-          width="${ICON_SIZE}" height="${ICON_SIZE}"
-          rx="8" ry="8"
+          width="${ICON_W}" height="${ICON_H}"
+          rx="${iconBgR}" ry="${iconBgR}"
           fill="#EDF2F7" stroke="#CBD5E1"
           stroke-width="1"/>`;
         // Placeholder "?" text
         output += `<text
-          x="${iconX + ICON_SIZE / 2}"
-          y="${iconY + ICON_SIZE / 2 + 1}"
+          x="${iconX + ICON_W / 2}"
+          y="${iconY + ICON_H / 2 + 1}"
           class="${nodeLabelCls}"
           text-anchor="middle"
           dominant-baseline="middle"
@@ -4863,31 +5608,15 @@ export async function renderSvg(
           font-size="16" font-weight="300">?</text>`;
       }
 
-      // ── Cost badge (bottom-right, only if cost exists) ──
-      if (cost !== undefined) {
-        const badgeTxt = `$${cost.toFixed(2)}`;
-        const badgeW = badgeTxt.length * 5.5 + 8;
-        const badgeH = 14;
-        const badgeX = absX + CARD_W - badgeW - 4;
-        const badgeY = absY + CARD_H - badgeH - 4;
-        output += `<rect
-          x="${badgeX}" y="${badgeY}"
-          width="${badgeW}" height="${badgeH}"
-          rx="3" ry="3"
-          fill="#1E293B"/>`;
-        output += `<text
-          x="${badgeX + badgeW / 2}"
-          y="${badgeY + badgeH / 2 + 1}"
-          class="cost-badge-text"
-          text-anchor="middle"
-          dominant-baseline="middle">${escapeXml(badgeTxt)}</text>`;
-      }
-
       // ── Label (1 or 2 lines, centered) ──────────────────
       // Max label width = card width minus 6px padding each side
       // The node box is only as wide as its icon; the caption may be wider.
+      const effectiveLabelSize = props.labelSize ?? labelSize;
+      const charW = effectiveLabelSize
+        ? Math.max(5.5, effectiveLabelSize * 0.52)
+        : 6.0;
       const maxLabelChars =
-        props.labelMaxChars ?? Math.floor((CAPTION_W - 12) / 6.0);
+        props.labelMaxChars ?? Math.floor((CAPTION_W - 12) / charW);
 
       // Word-wrap: try to split into max 2 lines at word boundary
       const words = label.split(' ');
@@ -4895,14 +5624,20 @@ export async function renderSvg(
       let line2 = '';
 
       if (label.length > maxLabelChars && words.length > 1) {
-        // Find split point that keeps both lines under maxLabelChars
-        let bestSplit = Math.ceil(words.length / 2);
+        // Minimize truncation first, then balance the two lines.
+        let bestSplit = 1;
+        let bestCost = Infinity;
         for (let s = 1; s < words.length; s++) {
           const l1 = words.slice(0, s).join(' ');
           const l2 = words.slice(s).join(' ');
-          if (l1.length <= maxLabelChars && l2.length <= maxLabelChars) {
+          const overflow =
+            Math.max(0, l1.length - maxLabelChars) +
+            Math.max(0, l2.length - maxLabelChars);
+          const cost =
+            overflow * (label.length + 1) + Math.abs(l1.length - l2.length);
+          if (cost < bestCost) {
             bestSplit = s;
-            break;
+            bestCost = cost;
           }
         }
         line1 = words.slice(0, bestSplit).join(' ');
@@ -4915,15 +5650,19 @@ export async function renderSvg(
           ? t.substring(0, maxLabelChars).trim() + '…'
           : t;
 
-      const LINE_H = 13; // line height in px
+      const LINE_H = effectiveLabelSize
+        ? Math.max(13, Math.round(effectiveLabelSize * 1.15))
+        : 13; // line height in px
       // If two lines, shift first line up by half LINE_H to center block
       const baseLine1Y = line2
         ? labelStartY + Math.round(LINE_H / 2) - 2
         : labelStartY + 4;
       const captionW =
-        Math.max(truncate(line1).length, truncate(line2).length) * 5.5 + 4;
+        Math.max(truncate(line1).length, truncate(line2).length) *
+          (effectiveLabelSize ? effectiveLabelSize * 0.54 : 5.5) +
+        4;
       // The patch hangs from the bottom of the icon pill down over the text
-      const pillBottom = iconY + ICON_SIZE + ICON_BG_PAD;
+      const pillBottom = iconY + ICON_H + ICON_BG_PAD;
       const captionBoxAt = (y1: number): LabelBox => ({
         x: absX + CARD_W / 2 - captionW / 2,
         y: pillBottom,
@@ -4932,21 +5671,30 @@ export async function renderSvg(
       });
       // An arrow that ends at the icon from below has its head over the
       // caption's first line: move the caption down, clear of the head.
-      const ARROW_HEAD = 11;
+      const ARROW_HEAD = arrowClearance;
       const crossed = crossesEdge(captionBoxAt(baseLine1Y));
       const line1Y = baseLine1Y + (crossed ? ARROW_HEAD : 0);
       const line2Y = line1Y + LINE_H;
 
+      const leafTextStyles: string[] = [];
+      if (props.textColor) leafTextStyles.push(`fill: ${props.textColor};`);
+      if (props.labelSize !== undefined) {
+        leafTextStyles.push(`font-size: ${props.labelSize}px;`);
+      }
+      const leafTextStyleAttr = leafTextStyles.length
+        ? ` style="${escapeXml(leafTextStyles.join(' '))}"`
+        : '';
+
       let captionSvg = `<text 
         x="${absX + CARD_W / 2}" y="${line1Y}" 
-        class="${nodeLabelCls}" 
+        class="${nodeLabelCls}"${leafTextStyleAttr} 
         text-anchor="middle" 
         dominant-baseline="auto">${escapeXml(truncate(line1))}</text>`;
 
       if (line2) {
         captionSvg += `<text 
           x="${absX + CARD_W / 2}" y="${line2Y}" 
-          class="${nodeLabelCls}" 
+          class="${nodeLabelCls}"${leafTextStyleAttr} 
           text-anchor="middle" 
           dominant-baseline="auto">${escapeXml(truncate(line2))}</text>`;
       }
@@ -4954,12 +5702,33 @@ export async function renderSvg(
       const captionBox = captionBoxAt(line1Y);
       legendKeepOut.push(captionBox);
       if (crossed) {
+        const patchFill = isCleanTheme ? canvasBg : 'white';
         captionPatches.push(captionBox);
         captionOverlays.push(
-          `<rect x="${captionBox.x}" y="${captionBox.y}" width="${captionBox.w}" height="${captionBox.h}" rx="2" fill="white" fill-opacity="0.9"/>${captionSvg}`
+          `<rect x="${captionBox.x}" y="${captionBox.y}" width="${captionBox.w}" height="${captionBox.h}" rx="2" fill="${patchFill}" fill-opacity="0.9"/>${captionSvg}`
         );
       } else {
         output += captionSvg;
+      }
+
+      // ── Cost badge (centered below caption, only if cost exists) ──
+      if (cost !== undefined) {
+        const badgeTxt = `$${cost.toFixed(2)}`;
+        const badgeW = badgeWidth(cost);
+        const badgeH = badgeHeight;
+        const badgeX = absX + (CARD_W - badgeW) / 2;
+        const badgeY = (line2 ? line2Y : line1Y) + 7;
+        captionOverlays.push(`<rect
+          x="${badgeX}" y="${badgeY}"
+          width="${badgeW}" height="${badgeH}"
+          rx="3" ry="3"
+          fill="#1E293B"/>
+        <text
+          x="${badgeX + badgeW / 2}"
+          y="${badgeY + badgeH / 2 + 1}"
+          class="cost-badge-text"
+          text-anchor="middle"
+          dominant-baseline="middle">${escapeXml(badgeTxt)}</text>`);
       }
 
       const contents: string[] = node?.properties?.contents || [];
@@ -5031,14 +5800,34 @@ export async function renderSvg(
   };
 
   const provider = getProvider(layout);
-  const arrowMarkerDefs =
+  const providerDefaultEdgeColor =
     provider === 'gcp'
+      ? '#4285F4'
+      : provider === 'azure'
+        ? '#0078D4'
+        : '#8FA3BF';
+  const effectiveDefaultEdgeColor =
+    palette?.edge ??
+    (isCleanTheme ? DEFAULT_PALETTE.edge : providerDefaultEdgeColor);
+  const customArrowMarkerDefs = Array.from(customArrowMarkers.entries())
+    .map(
+      ([color, markerId]) => `<marker id="${markerId}" viewBox="0 0 10 10"
+      refX="9" refY="5"
+      markerWidth="5" markerHeight="5"
+      orient="auto-start-reverse">
+      <path d="M0,1.5 L8.5,5 L0,8.5 Z"
+        fill="${escapeXml(color)}" stroke="none"/>
+    </marker>`
+    )
+    .join('\n    ');
+  const arrowMarkerDefs =
+    (provider === 'gcp'
       ? `<marker id="arrow-gcp" viewBox="0 0 10 10"
       refX="9" refY="5"
       markerWidth="5" markerHeight="5"
       orient="auto-start-reverse">
       <path d="M0,1.5 L8.5,5 L0,8.5 Z"
-        fill="#4285F4" stroke="none" fill-opacity="0.85"/>
+        fill="${escapeXml(effectiveDefaultEdgeColor)}" stroke="none" fill-opacity="0.85"/>
     </marker>`
       : provider === 'azure'
         ? `<marker id="arrow-azure" viewBox="0 0 10 10"
@@ -5046,15 +5835,16 @@ export async function renderSvg(
       markerWidth="5" markerHeight="5"
       orient="auto-start-reverse">
       <path d="M0,1.5 L8.5,5 L0,8.5 Z"
-        fill="#0078D4" stroke="none" fill-opacity="0.85"/>
+        fill="${escapeXml(effectiveDefaultEdgeColor)}" stroke="none" fill-opacity="0.85"/>
     </marker>`
         : `<marker id="arrow" viewBox="0 0 10 10"
       refX="9" refY="5"
       markerWidth="5" markerHeight="5"
       orient="auto-start-reverse">
       <path d="M0,1.5 L8.5,5 L0,8.5 Z"
-        fill="#8FA3BF" stroke="none"/>
-    </marker>`;
+        fill="${escapeXml(effectiveDefaultEdgeColor)}" stroke="none"/>
+    </marker>`) +
+    (customArrowMarkerDefs ? `\n    ${customArrowMarkerDefs}` : '');
 
   const nodesOutput = (
     await Promise.all((layout.children ?? []).map((n) => renderNode(n)))
@@ -5072,8 +5862,10 @@ export async function renderSvg(
         p.y <= b.y + b.h + 1
     );
   const arrowStubs = allEdges
-    .map((e) =>
-      (e.sections || [])
+    .map((e) => {
+      const edgeArrow = getArrowRef(e.properties?.color);
+      const edgeStyleAttr = getEdgeStyleAttr(e);
+      return (e.sections || [])
         .map((sec) => {
           const pts = drawnPoints(sec, e.properties?.routing);
           const n = pts.length;
@@ -5087,7 +5879,7 @@ export async function renderSvg(
               x: tip.x + (from.x - tip.x) * k,
               y: tip.y + (from.y - tip.y) * k,
             };
-            return `<path d="M ${a.x} ${a.y} L ${tip.x} ${tip.y}" class="${defaultEdgeClass}" marker-end="${defaultArrow}"/>`;
+            return `<path d="M ${a.x} ${a.y} L ${tip.x} ${tip.y}" class="${defaultEdgeClass}"${edgeStyleAttr} marker-end="${edgeArrow}"/>`;
           };
           let out = '';
           if (inPatch(pts[n - 1])) out += stub(pts[n - 1], pts[n - 2]);
@@ -5095,8 +5887,8 @@ export async function renderSvg(
             out += stub(pts[0], pts[1]);
           return out;
         })
-        .join('')
-    )
+        .join('');
+    })
     .join('');
 
   // ── Legend ──
@@ -5132,13 +5924,17 @@ export async function renderSvg(
       add(box.x - BORDER, box.bottom - BORDER, w + 2 * BORDER, 2 * BORDER);
       add(box.x - BORDER, box.y - BORDER, 2 * BORDER, h + 2 * BORDER);
       add(box.right - BORDER, box.y - BORDER, 2 * BORDER, h + 2 * BORDER);
-      // the title pill that sits on the top edge
+      // the title pill (or corner-icon strip) that sits on the top edge
       const node = nodesMap.get(box.id);
-      const { actualLabelW } = calculateLabelDimensions(
-        node?.labels?.[0]?.text || '',
-        w
-      );
-      add(box.x + 16, box.y - 14, actualLabelW, 28);
+      if (isCornerIcon) {
+        add(box.x + 12, box.y + 6, Math.min(w - 24, 240), 24);
+      } else {
+        const { actualLabelW } = calculateLabelDimensions(
+          node?.labels?.[0]?.text || '',
+          w
+        );
+        add(box.x + 16, box.y - 14, actualLabelW, 28);
+      }
     }
     // edges as drawn (per-edge routing overrides included), with their labels
     for (const s of edgeSegments) add(s.x - 2, s.y - 2, s.w + 4, s.h + 4);
@@ -5172,7 +5968,95 @@ export async function renderSvg(
     return { x: Math.max(20, maxX), y: height + 20 };
   };
 
+  const minNodeTop =
+    allNodeBoxes.length > 0 ? Math.min(...allNodeBoxes.map((b) => b.y)) : 48;
+  const titleOffset =
+    isCleanTheme && diagramTitle && minNodeTop < 48 ? 48 - minNodeTop : 0;
+
+  const renderCleanLegend = () => {
+    const styleMap = new Map<
+      string,
+      { color: string; dashed: boolean; label: string; isCustomColor: boolean }
+    >();
+    for (const e of allEdges) {
+      const customColor = e.properties?.color;
+      const color = customColor ?? effectiveDefaultEdgeColor;
+      const dashed = Boolean(
+        e.properties?.dashed || e.properties?.style === 'dashed'
+      );
+      const key = `${color}|${dashed ? 'dashed' : 'solid'}`;
+      const legendLabel = e.properties?.legendLabel?.trim();
+      const edgeLabel = e.labels?.[0]?.text?.trim();
+      const resolvedLabel = legendLabel || edgeLabel;
+      const existing = styleMap.get(key);
+      if (!existing) {
+        styleMap.set(key, {
+          color,
+          dashed,
+          isCustomColor: Boolean(customColor),
+          label:
+            resolvedLabel ||
+            (dashed
+              ? 'Async / Dashed'
+              : customColor
+                ? 'Connection'
+                : 'Relationship'),
+        });
+      } else if (legendLabel && existing.label !== legendLabel) {
+        existing.label = legendLabel;
+      }
+    }
+    const items = Array.from(styleMap.values());
+    if (items.length === 0) return '';
+
+    const itemWidths = items.map((item) =>
+      Math.round(34 + item.label.length * 6.5 + 36)
+    );
+    const totalW = itemWidths.reduce((a, b) => a + b, 0);
+    const LX = 24;
+    let LY = height - 24;
+
+    const rowOverlaps = allNodeBoxes.some((box) => {
+      if (!box.isContainer) {
+        return (
+          LY - 10 < box.bottom &&
+          LY + 10 > box.y &&
+          LX < box.right &&
+          LX + totalW > box.x
+        );
+      }
+      // Container bottom border strip
+      return (
+        LY - 10 < box.bottom + 4 &&
+        LY + 10 > box.bottom - 4 &&
+        LX < box.right &&
+        LX + totalW > box.x
+      );
+    });
+    if (rowOverlaps || LY < 40) {
+      legendExtraHeight = 36;
+      LY = height + 14;
+    }
+    if (totalW + 48 > width) {
+      legendExtraWidth = Math.max(legendExtraWidth, totalW + 48 - width);
+    }
+
+    let itemX = LX;
+    let content = '';
+    items.forEach((item, idx) => {
+      const dashAttr = item.dashed ? ' stroke-dasharray="4 3"' : '';
+      const arrowRef = getArrowRef(item.isCustomColor ? item.color : undefined);
+      content += `<line x1="${itemX}" y1="${LY + titleOffset}" x2="${itemX + 26}" y2="${LY + titleOffset}" stroke="${escapeXml(item.color)}" stroke-width="1.5"${dashAttr} marker-end="${arrowRef}"/>`;
+      content += `<text x="${itemX + 34}" y="${LY + titleOffset + 4}" class="legend-item-text">${escapeXml(item.label)}</text>`;
+      itemX += itemWidths[idx];
+    });
+    return `<g id="legend">${content}</g>`;
+  };
+
   const renderLegend = () => {
+    if (isCleanTheme) {
+      return renderCleanLegend();
+    }
     // Orthogonal/tsm: only leaf node cards count as a collision (see
     // placeLegendClear for why containers do not); that path is unchanged.
     const legendObstacles = allNodeBoxes.filter((box) => !box.isContainer);
@@ -5225,14 +6109,8 @@ export async function renderSvg(
         LY = Math.max(20, Math.min(clearPosition.y, maxLegendY));
       }
     }
-    const edgeColor =
-      provider === 'gcp'
-        ? '#4285F4'
-        : provider === 'azure'
-          ? '#0078D4'
-          : '#8FA3BF';
     const items = [
-      { color: edgeColor, label: 'Relationship' },
+      { color: effectiveDefaultEdgeColor, label: 'Relationship' },
       { color: '#16A34A', label: 'Compliant' },
       { color: '#DC2626', label: 'Non-Compliant' },
     ];
@@ -5240,20 +6118,70 @@ export async function renderSvg(
     legendContent += `<text x="${LX + 10}" y="${LY + 22}" class="legend-title">Legend</text>`;
     items.forEach((item, i) => {
       const iy = LY + 42 + i * 14;
-      legendContent += `<line x1="${LX + 10}" y1="${iy}" x2="${LX + 30}" y2="${iy}" stroke="${item.color}" stroke-width="2" />`;
-      legendContent += `<text x="${LX + 35}" y="${iy + 4}" class="legend-item-text">${item.label}</text>`;
+      legendContent += `<line x1="${LX + 10}" y1="${iy}" x2="${LX + 30}" y2="${iy}" stroke="${escapeXml(item.color)}" stroke-width="2" />`;
+      legendContent += `<text x="${LX + 35}" y="${iy + 4}" class="legend-item-text">${escapeXml(item.label)}</text>`;
     });
     return `<g id="legend">${legendContent}</g>`;
   };
   const legendOutput = renderLegend();
   // the canvas grows only when the legend had no clear spot inside it
-  const canvasHeight = height + legendExtraHeight;
+  const canvasHeight = height + titleOffset + legendExtraHeight;
   const canvasWidth = width + legendExtraWidth;
-  const rootRect = `<rect width="${canvasWidth}" height="${canvasHeight}" class="${provider}-root" />
+  const rootRect = isCleanTheme
+    ? `<rect width="${canvasWidth}" height="${canvasHeight}" class="${provider}-root" />`
+    : `<rect width="${canvasWidth}" height="${canvasHeight}" class="${provider}-root" />
                     <rect width="${canvasWidth}" height="${canvasHeight}" fill="url(#dotGrid)" pointer-events="none" />`;
 
+  const titleOutput =
+    isCleanTheme && diagramTitle
+      ? `<text x="24" y="30" class="diagram-title">${escapeXml(diagramTitle)}</text>`
+      : '';
+  const diagramBody = `${nodesOutput}${edgesOutput}${edgePathsOutput}${edgeLabelsOutput}${captionOverlays.join('')}${arrowStubs}`;
+  const positionedBody =
+    titleOffset > 0
+      ? `<g transform="translate(0, ${titleOffset})">${diagramBody}</g>`
+      : diagramBody;
+
+  const svgClasses: string[] = [];
+  if (isCleanTheme) svgClasses.push('theme-clean');
+  if (isCornerIcon) svgClasses.push('theme-corner-icon');
+  if (labelSize !== undefined) svgClasses.push('theme-has-label-size');
+  const svgClassAttr = svgClasses.length
+    ? ` class="${svgClasses.join(' ')}"`
+    : '';
+
+  let svgStyleAttr = `style="width: 100%; height: auto; max-width: 100%; background-color: ${canvasBg};"`;
+  if (hasCustomThemeProps) {
+    const cssVars: string[] = [`--canvas-bg: ${canvasBg};`];
+    if (palette?.edge) {
+      cssVars.push(
+        `--aws-edge: ${palette.edge}; --gcp-edge: ${palette.edge}; --azure-edge: ${palette.edge};`
+      );
+    } else if (isCleanTheme) {
+      cssVars.push(
+        `--aws-edge: ${DEFAULT_PALETTE.edge}; --gcp-edge: ${DEFAULT_PALETTE.edge}; --azure-edge: ${DEFAULT_PALETTE.edge};`
+      );
+    }
+    if (palette?.text) {
+      cssVars.push(`--text-900: ${palette.text}; --text-600: ${palette.text};`);
+    } else if (isCleanTheme) {
+      cssVars.push(
+        `--text-900: ${DEFAULT_PALETTE.text}; --text-600: ${DEFAULT_PALETTE.text};`
+      );
+    }
+    if (isCleanTheme && !palette?.container?.vpc?.border) {
+      cssVars.push(`--aws-vpc-border: ${SVG_DEFAULTS.vpcBorder};`);
+    }
+    if (labelSize !== undefined) {
+      cssVars.push(
+        `--label-size: ${labelSize}px; --container-label-size: ${labelSize}px; --edge-label-size: ${Math.max(9, labelSize - 1)}px;`
+      );
+    }
+    svgStyleAttr = `style="width: 100%; height: auto; max-width: 100%; background-color: ${escapeXml(canvasBg)}; ${escapeXml(cssVars.join(' '))}"`;
+  }
+
   return `<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<svg width="${canvasWidth}" height="${canvasHeight}" viewBox="0 0 ${canvasWidth} ${canvasHeight}" xmlns="http://www.w3.org/2000/svg" data-layout="${escapeXml(layoutEngine)}" style="width: 100%; height: auto; max-width: 100%; background-color: #EEF2F7;">
+<svg width="${canvasWidth}" height="${canvasHeight}" viewBox="0 0 ${canvasWidth} ${canvasHeight}" xmlns="http://www.w3.org/2000/svg"${svgClassAttr} data-layout="${escapeXml(layoutEngine)}" ${svgStyleAttr}>
   <defs>
     <style>${CSS_STYLES}</style>
 
@@ -5319,6 +6247,6 @@ export async function renderSvg(
     <!-- Arrow marker for the active provider only -->
     ${arrowMarkerDefs}
   </defs>
-  ${rootRect}${nodesOutput}${edgesOutput}${edgePathsOutput}${edgeLabelsOutput}${captionOverlays.join('')}${arrowStubs}${legendOutput}
+  ${rootRect}${titleOutput}${positionedBody}${legendOutput}
 </svg>`;
 }

@@ -1,4 +1,9 @@
 import {
+  COMPACT_CONTAINER_BOX,
+  DEFAULT_CONTAINER_BOX,
+  DEFAULT_ICON_SIZE,
+} from './layout-defaults.js';
+import {
   VPC_BOUND_TYPES,
   type AdacConfig,
 } from '@mindfiredigital/adac-validator';
@@ -11,6 +16,8 @@ import {
   rootElkOptions,
 } from './declarative-layout.js';
 import {
+  computeLeafBoxGeometry,
+  formatElkPadding,
   describeAppliedDefaults,
   normalizeLayoutOptions,
   resolveLayoutDefaults,
@@ -29,13 +36,11 @@ type AdacService =
 type AdacApplication = NonNullable<AdacConfig['applications']>[number];
 type AdacCloud = AdacConfig['infrastructure']['clouds'][number];
 
-/** An icon node's box is as wide as its icon pill (42px icon + 5px padding each side). */
-const LEAF_WIDTH = 52;
-
 // ── Shared ELK layout option presets ────────────────────────────────────────
 // Increased and symmetric so labels at the top of containers have breathing
 // room and nested groups don't visually crowd each other.
-const CONTAINER_PADDING = '[top=60,left=40,bottom=40,right=40]';
+const CONTAINER_PADDING = formatElkPadding(DEFAULT_CONTAINER_BOX);
+const COMPACT_CONTAINER_PADDING = formatElkPadding(COMPACT_CONTAINER_BOX);
 
 // Container nodes interpret their `width`/`height` as MINIMUMS thanks to
 // the MINIMUM_SIZE constraint, and grow to fit their label + children.
@@ -365,6 +370,25 @@ export async function buildElkGraph(
     warn,
     layoutDefaults
   );
+  const iconSize = globalLayout.iconSize;
+  const leafGeom = computeLeafBoxGeometry(iconSize, globalLayout.labelSize);
+  const LEAF_WIDTH_DYNAMIC = leafGeom.width;
+  const IMPLICIT_HEIGHT_DYNAMIC = leafGeom.implicitHeight;
+  const iconScaleX = Math.max(1, iconSize.width / DEFAULT_ICON_SIZE);
+  const iconScaleY = Math.max(1, iconSize.height / DEFAULT_ICON_SIZE);
+  const iconScaleMax = Math.max(iconScaleX, iconScaleY);
+
+  const containerLayoutOptions: Record<string, string> = {
+    ...CONTAINER_LAYOUT_OPTIONS,
+    'elk.spacing.nodeNode': String(Math.round(50 * iconScaleMax)),
+    'elk.layered.spacing.nodeNodeBetweenLayers': String(
+      Math.round((globalLayout.edgeLabels ? 110 : 48) * iconScaleX)
+    ),
+    'elk.padding':
+      globalLayout.containerStyle === 'corner-icon'
+        ? COMPACT_CONTAINER_PADDING
+        : CONTAINER_PADDING,
+  };
   const appliedDefaults = describeAppliedDefaults(
     globalLayout.provenance,
     layoutDefaults
@@ -399,13 +423,13 @@ export async function buildElkGraph(
   const edgeRoutingMode = options.edgeRoutingMode ?? DEFAULT_EDGE_ROUTING_MODE;
   const edgeSpacing = isDenseGraph
     ? {
-        nodeNodeBetweenLayers: '180',
-        edgeNodeBetweenLayers: '100',
+        nodeNodeBetweenLayers: String(Math.round(180 * iconScaleX)),
+        edgeNodeBetweenLayers: String(Math.round(100 * iconScaleMax)),
         edgeEdgeBetweenLayers: '60',
       }
     : {
-        nodeNodeBetweenLayers: '140',
-        edgeNodeBetweenLayers: '60',
+        nodeNodeBetweenLayers: String(Math.round(140 * iconScaleX)),
+        edgeNodeBetweenLayers: String(Math.round(60 * iconScaleMax)),
         edgeEdgeBetweenLayers: '30',
       };
   const getIconPath = async (
@@ -587,6 +611,11 @@ export async function buildElkGraph(
       return await getIconPath('Compute');
 
     // Generic type fallback mapping
+    const visualIcon = (app as { visual?: { icon?: unknown } }).visual?.icon;
+    if (typeof visualIcon === 'string' && visualIcon.trim() !== '') {
+      const explicitIcon = await getIconPath(visualIcon);
+      if (explicitIcon) return explicitIcon;
+    }
     const type = (app.type || '').toLowerCase();
     if (type === 'frontend' || type === 'web' || type === 'ui') {
       return (
@@ -655,14 +684,18 @@ export async function buildElkGraph(
       (longest, text) => (text.length > longest.length ? text : longest),
       label
     );
+    const charW = globalLayout.labelSize
+      ? Math.max(NODE_LABEL_CHAR_WIDTH, globalLayout.labelSize * 0.56)
+      : NODE_LABEL_CHAR_WIDTH;
+    const minCardW = Math.max(80, Math.round(iconSize.width + 38));
     return Math.max(
-      80,
-      longestText.length * NODE_LABEL_CHAR_WIDTH + NODE_LABEL_HORIZONTAL_PADDING
+      minCardW,
+      longestText.length * charW + NODE_LABEL_HORIZONTAL_PADDING
     );
   };
 
   const leafWidth = (label: string): number =>
-    declarativeStyle ? LEAF_WIDTH : calcNodeWidth(label);
+    declarativeStyle ? LEAF_WIDTH_DYNAMIC : calcNodeWidth(label);
 
   // 1. Create Nodes for Applications
   for (const app of adac.applications || []) {
@@ -670,7 +703,12 @@ export async function buildElkGraph(
     const labelText = app.name || app.id;
     let dynamicW = calcNodeWidth(labelText, app.contents ?? []);
 
-    let dynamicH = 100;
+    const appLabelSize = app.visual?.style?.labelSize;
+    const appGeom =
+      appLabelSize !== undefined
+        ? computeLeafBoxGeometry(iconSize, appLabelSize)
+        : leafGeom;
+    let dynamicH = Math.max(100, appGeom.height + 10);
     if (app.contents?.length) {
       dynamicH += app.contents.length * 35 + 25;
       dynamicW += 20;
@@ -678,13 +716,13 @@ export async function buildElkGraph(
 
     // an app that lists contents needs its full card
     const iconBox = declarativeStyle && !app.contents?.length;
-    const nodeW = iconBox ? LEAF_WIDTH : dynamicW;
-    const nodeH = iconBox ? 90 : dynamicH;
+    const nodeW = iconBox ? appGeom.width : dynamicW;
+    const nodeH = iconBox ? appGeom.height : dynamicH;
 
     const node: ElkNode = {
       id: app.id,
-      width: iconBox ? LEAF_WIDTH : dynamicW,
-      height: iconBox ? 90 : dynamicH,
+      width: nodeW,
+      height: nodeH,
       labels: [{ text: labelText }],
       properties: {
         type: 'app',
@@ -726,7 +764,7 @@ export async function buildElkGraph(
         title: 'Logical Group',
       },
       layoutOptions: {
-        ...CONTAINER_LAYOUT_OPTIONS,
+        ...containerLayoutOptions,
         'elk.nodeSize.minimum': '(320, 220)',
       },
     };
@@ -836,8 +874,23 @@ export async function buildElkGraph(
 
       // Icon Resolution strategy
       const isAzureProvider = isAzureCloud(cloud);
+      const isPublicSubnet =
+        typeKey === 'subnet' &&
+        (cfg.public_access === true || cfg.public === true);
+      const serviceVisualIcon =
+        typeof service.visual?.icon === 'string' &&
+        service.visual.icon.trim() !== ''
+          ? service.visual.icon
+          : undefined;
+      const serviceIconKey =
+        serviceVisualIcon ||
+        (typeKey === 'subnet' && !isAzureProvider && !gcpCloud
+          ? isPublicSubnet
+            ? 'Public subnet'
+            : 'Private subnet'
+          : typeKey);
       let iconPath = await getProviderIconPath(
-        typeKey,
+        serviceIconKey,
         isAzureProvider,
         gcpCloud
       );
@@ -850,8 +903,17 @@ export async function buildElkGraph(
         );
         if (aiIcon) iconPath = aiIcon;
       }
+      const isContainer = style.type === 'container';
+      const hideFallbackIcon =
+        service.visual?.style?.showIcon === false ||
+        (isContainer &&
+          service.visual?.style?.borderless === true &&
+          (!service.name || service.name.trim() === '') &&
+          !service.visual?.icon &&
+          !service.insight_tags?.icon);
+
       // Fallback: try generic icon
-      if (!iconPath) {
+      if (!iconPath && !hideFallbackIcon) {
         const fallbackIconKey = isAzureProvider
           ? 'compute'
           : gcpCloud
@@ -863,8 +925,10 @@ export async function buildElkGraph(
           gcpCloud
         );
       }
+      if (service.visual?.style?.showIcon === false) {
+        iconPath = undefined;
+      }
 
-      const isContainer = style.type === 'container';
       const isStackedSvc =
         (service.runs && service.runs.length > 1) ||
         (cfg && cfg.instances > 1) ||
@@ -883,8 +947,21 @@ export async function buildElkGraph(
         ].includes(typeKey);
 
       const svcLabel = service.name || service.id;
-      const dynamicW = isContainer ? width : leafWidth(svcLabel);
-      const dynamicH = isContainer ? height : declarativeStyle ? 90 : 100;
+      const svcLabelSize = service.visual?.style?.labelSize;
+      const svcGeom =
+        svcLabelSize !== undefined
+          ? computeLeafBoxGeometry(iconSize, svcLabelSize)
+          : leafGeom;
+      const dynamicW = isContainer
+        ? width
+        : declarativeStyle
+          ? svcGeom.width
+          : calcNodeWidth(svcLabel);
+      const dynamicH = isContainer
+        ? height
+        : declarativeStyle
+          ? svcGeom.height
+          : Math.max(100, svcGeom.height + 10);
 
       const node: ElkNode = {
         id: service.id,
@@ -906,7 +983,7 @@ export async function buildElkGraph(
         },
         layoutOptions: isContainer
           ? {
-              ...CONTAINER_LAYOUT_OPTIONS,
+              ...containerLayoutOptions,
               'elk.nodeSize.minimum': `(${width}, ${height})`,
             }
           : buildLeafLayoutOptions(typeKey, dynamicW, dynamicH),
@@ -987,7 +1064,7 @@ export async function buildElkGraph(
                 title: 'Availability Zone',
               },
               layoutOptions: {
-                ...CONTAINER_LAYOUT_OPTIONS,
+                ...containerLayoutOptions,
                 'elk.nodeSize.minimum': '(300, 300)',
               },
             };
@@ -1100,7 +1177,7 @@ export async function buildElkGraph(
         title: 'Shared Services',
       },
       layoutOptions: {
-        ...CONTAINER_LAYOUT_OPTIONS,
+        ...containerLayoutOptions,
         'elk.nodeSize.minimum': '(320, 220)',
       },
     };
@@ -1189,6 +1266,12 @@ export async function buildElkGraph(
           return;
         }
 
+        if (declarativeStyle && adac.layoutOptions?.theme !== 'dotted') {
+          if (!rootChildren.includes(orphan)) rootChildren.push(orphan);
+          placedNodeIds.add(service.id);
+          return;
+        }
+
         ensureUtilityGroup();
         const group = nodesMap.get(utilityGroupId)!;
         group.children?.push(orphan);
@@ -1266,7 +1349,7 @@ export async function buildElkGraph(
 
         const implicitLayoutOptions: Record<string, string> = {
           ...LEAF_NODE_LAYOUT_OPTIONS,
-          'elk.nodeSize.minimum': `(${leafWidth(endpointId)}, 80)`,
+          'elk.nodeSize.minimum': `(${leafWidth(endpointId)}, ${IMPLICIT_HEIGHT_DYNAMIC})`,
         };
         if (isEntry) {
           implicitLayoutOptions['elk.layered.layering.layerConstraint'] =
@@ -1276,7 +1359,7 @@ export async function buildElkGraph(
         const implicitNode: ElkNode = {
           id: endpointId,
           width: leafWidth(endpointId),
-          height: 80,
+          height: IMPLICIT_HEIGHT_DYNAMIC,
           labels: [{ text: endpointId }],
           properties: {
             type: 'node',
@@ -1298,12 +1381,21 @@ export async function buildElkGraph(
       nodesMap.get(to),
       globalLayout
     );
+    const edgeLabel =
+      conn.label ?? (globalLayout.edgeLabels ? conn.type : undefined);
+    const edgeProps =
+      routed.properties || conn.legend
+        ? {
+            ...(routed.properties || {}),
+            ...(conn.legend ? { legendLabel: conn.legend } : {}),
+          }
+        : undefined;
     edges.push({
       id: edgeId,
       sources: [routed.sourceRef],
       targets: [routed.targetRef],
-      ...(globalLayout.edgeLabels ? { labels: [{ text: conn.type }] } : {}),
-      ...(routed.properties ? { properties: routed.properties } : {}),
+      ...(edgeLabel ? { labels: [{ text: edgeLabel }] } : {}),
+      ...(edgeProps ? { properties: edgeProps } : {}),
     });
   }
 
@@ -1322,18 +1414,23 @@ export async function buildElkGraph(
     properties: {
       type: 'container',
       cssClass: isGcp ? 'gcp-root' : 'aws-root',
+      ...(adac.metadata?.name ? { diagramTitle: adac.metadata.name } : {}),
     },
     layoutOptions: {
       'elk.algorithm': 'layered',
       'elk.direction': 'RIGHT',
-      'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
+      // Compound layout bypasses ELK's connected-component packing.
+      // Flat graphs have no hierarchy-crossing edges to resolve.
+      'elk.hierarchyHandling': rootChildren.some((n) => n.children?.length)
+        ? 'INCLUDE_CHILDREN'
+        : 'SEPARATE_CHILDREN',
       'elk.edgeRouting': edgeRoutingMode,
       // Keep the declared order of siblings wherever crossings do not decide it
       'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
 
       'elk.layered.spacing.nodeNodeBetweenLayers':
         edgeSpacing.nodeNodeBetweenLayers,
-      'elk.spacing.nodeNode': '80',
+      'elk.spacing.nodeNode': String(Math.round(80 * iconScaleY)),
       'elk.spacing.edgeNode': '30',
       'elk.spacing.edgeEdge': '15',
       'elk.layered.spacing.edgeNodeBetweenLayers':
@@ -1354,7 +1451,9 @@ export async function buildElkGraph(
       'elk.layered.feedbackEdges': 'true',
 
       'elk.separateConnectedComponents': 'true',
-      'elk.spacing.componentComponent': isDenseGraph ? '80' : '60',
+      'elk.spacing.componentComponent': String(
+        Math.round((isDenseGraph ? 80 : 60) * iconScaleMax)
+      ),
 
       'elk.aspectRatio': isDenseGraph ? '2.0' : '1.6',
     },

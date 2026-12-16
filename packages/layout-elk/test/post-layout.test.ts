@@ -75,6 +75,7 @@ describe('straightening links between icon nodes', () => {
   it('keeps the edge attached when the node moves further than half its height', () => {
     // b's icon is 50px below a's: a moves down 50px, past ELK's end point
     const g = graph(100, 150);
+    g.properties = { theme: 'dotted' };
     applyLayoutPostProcessing(g);
     const a = child(g, 'a');
     expect(a.y).toBe(150);
@@ -608,6 +609,7 @@ describe('a container that is trimmed', () => {
 
   it('carries the edge leaving its bottom to the new border', () => {
     const root = trimmedRow();
+    root.properties = { theme: 'dotted' };
     applyLayoutPostProcessing(root);
     expect(root.children![0].height).toBe(130);
     const s = root.edges![0].sections![0];
@@ -681,6 +683,7 @@ describe('a node standing on its own at the top level', () => {
         },
       ],
     };
+    root.properties = { theme: 'dotted' };
     applyLayoutPostProcessing(root);
     expect(root.children![0].y).toBe(300);
     const s = root.edges![0].sections![0];
@@ -754,6 +757,7 @@ describe('a route that has to cross a container', () => {
         },
       ],
     };
+    root.properties = { theme: 'dotted' };
     applyLayoutPostProcessing(root);
     const x = root.edges![0].sections![0].bendPoints![0].x;
     expect(x >= 500 + 8).toBe(true);
@@ -878,6 +882,7 @@ describe('an edge that asks for the top of a node', () => {
         },
       ],
     };
+    root.properties = { theme: 'dotted' };
     applyLayoutPostProcessing(root);
     const s = root.edges![0].sections![0];
     const pts = [s.startPoint, ...(s.bendPoints ?? []), s.endPoint];
@@ -889,6 +894,564 @@ describe('an edge that asks for the top of a node', () => {
       expect(Math.abs(p.x - q.x) < 0.5 || Math.abs(p.y - q.y) < 0.5).toBe(true);
     });
     expect(pts[1].y).toBeLessThan(s.startPoint.y);
+  });
+
+  it('clears a foreign leaf obstacle along the top corridor instead of crossing it', () => {
+    const root: ElkNode = {
+      id: 'root',
+      x: 0,
+      y: 0,
+      width: 800,
+      height: 500,
+      children: [
+        {
+          id: 'a',
+          x: 100,
+          y: 236,
+          width: 52,
+          height: 90,
+          properties: { type: 'service' },
+        },
+        {
+          id: 'blocker',
+          x: 350,
+          y: 160,
+          width: 52,
+          height: 90,
+          properties: { type: 'service' },
+        },
+        {
+          id: 'b',
+          x: 650,
+          y: 220,
+          width: 52,
+          height: 90,
+          properties: { type: 'service' },
+        },
+      ],
+      edges: [
+        {
+          id: 'e',
+          sources: ['a'],
+          targets: ['b'],
+          properties: { sideHintSource: 'N' },
+          sections: [
+            {
+              id: 's',
+              startPoint: { x: 152, y: 267 },
+              bendPoints: [
+                { x: 380, y: 267 },
+                { x: 380, y: 251 },
+              ],
+              endPoint: { x: 650, y: 251 },
+            },
+          ],
+        },
+      ],
+    };
+    root.properties = { theme: 'dotted' };
+    applyLayoutPostProcessing(root);
+    const s = root.edges![0].sections![0];
+    const pts = [s.startPoint, ...(s.bendPoints ?? []), s.endPoint];
+    // Horizontal run clears above blocker (y=160) rather than cutting through it
+    expect(pts[1].y).toBeLessThanOrEqual(160 - 12);
+    // Target leaf b on root aligns with the cleared corridor
+    expect(root.children![2].y! + 31).toBeCloseTo(pts[1].y, 1);
+  });
+});
+
+describe('aligning smaller root containers with taller neighbors', () => {
+  it('shifts a smaller root container so its connected nodes align horizontally', () => {
+    const root: ElkNode = {
+      id: 'root',
+      x: 0,
+      y: 0,
+      width: 900,
+      height: 500,
+      children: [
+        {
+          id: 'edge-layer',
+          x: 40,
+          y: 115,
+          width: 250,
+          height: 250,
+          properties: { type: 'container' },
+          children: [
+            {
+              id: 'waf',
+              x: 150,
+              y: 109,
+              width: 52,
+              height: 90,
+              properties: { type: 'service' },
+            },
+          ],
+        },
+        {
+          id: 'vpc',
+          x: 360,
+          y: 40,
+          width: 400,
+          height: 400,
+          properties: { type: 'container' },
+          children: [
+            {
+              id: 'alb',
+              x: 40,
+              y: 196.5,
+              width: 52,
+              height: 90,
+              properties: { type: 'service' },
+            },
+          ],
+        },
+      ],
+      edges: [
+        {
+          id: 'e',
+          sources: ['waf'],
+          targets: ['alb'],
+          sections: [
+            {
+              id: 's',
+              startPoint: { x: 242, y: 255 },
+              bendPoints: [
+                { x: 320, y: 255 },
+                { x: 320, y: 267.5 },
+              ],
+              endPoint: { x: 400, y: 267.5 },
+            },
+          ],
+        },
+      ],
+    };
+    root.properties = { theme: 'dotted' };
+    applyLayoutPostProcessing(root);
+    expect(root.children![0].y).toBeCloseTo(127.5, 1);
+    const s = root.edges![0].sections![0];
+    expect(s.startPoint.y).toBeCloseTo(s.endPoint.y, 1);
+  });
+});
+
+describe('default-theme dynamic container sizing and iterative compaction', () => {
+  it('equalizes sibling container heights and trims bloated main-axis gaps dynamically', () => {
+    const root: ElkNode = {
+      id: 'root',
+      x: 0,
+      y: 0,
+      width: 1400,
+      height: 500,
+      properties: { theme: 'default', labelSize: 12 },
+      children: [
+        {
+          id: 'vpc',
+          x: 40,
+          y: 40,
+          width: 1100,
+          height: 400,
+          properties: {
+            type: 'container',
+            contentMinWidth: 80,
+            arrangement: {
+              mainAxis: 'horizontal',
+              align: 'center',
+              padding: { top: 55, right: 25, bottom: 25, left: 25 },
+            },
+          },
+          children: [
+            {
+              id: 'sub-short',
+              x: 25,
+              y: 120,
+              width: 280,
+              height: 250,
+              properties: {
+                type: 'container',
+                contentMinWidth: 150,
+                arrangement: {
+                  mainAxis: 'horizontal',
+                  align: 'center',
+                  padding: { top: 50, right: 25, bottom: 25, left: 25 },
+                },
+              },
+              children: [
+                {
+                  id: 'alb',
+                  x: 25,
+                  y: 50,
+                  width: 52,
+                  height: 90,
+                  properties: { type: 'service' },
+                },
+              ],
+            },
+            {
+              id: 'sub-tall',
+              x: 500,
+              y: 55,
+              width: 260,
+              height: 300,
+              properties: {
+                type: 'container',
+                contentMinWidth: 190,
+                arrangement: {
+                  mainAxis: 'vertical',
+                  align: 'center',
+                  padding: { top: 50, right: 25, bottom: 25, left: 25 },
+                },
+              },
+              children: [
+                {
+                  id: 'db1',
+                  x: 25,
+                  y: 50,
+                  width: 52,
+                  height: 90,
+                  properties: { type: 'service' },
+                },
+                {
+                  id: 'db2',
+                  x: 25,
+                  y: 180,
+                  width: 52,
+                  height: 90,
+                  properties: { type: 'service' },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          id: 's3',
+          x: 1300,
+          y: 100,
+          width: 52,
+          height: 90,
+          properties: { type: 'service' },
+        },
+      ],
+      edges: [
+        {
+          id: 'e-label',
+          sources: ['sub-tall'],
+          targets: ['s3'],
+          labels: [{ text: 'via VPC endpoint' }],
+          properties: { sideHintSource: 'N' },
+          sections: [
+            {
+              id: 's0',
+              startPoint: { x: 760, y: 120 },
+              endPoint: { x: 1300, y: 131 },
+            },
+          ],
+        },
+      ],
+    };
+
+    applyLayoutPostProcessing(root);
+    const vpc = root.children![0];
+    const subShort = vpc.children![0];
+    const subTall = vpc.children![1];
+    const s3 = root.children![1];
+
+    // Sibling subnets dynamically match height without hardcoded minSize
+    expect(subShort.height).toBeCloseTo(subTall.height!, 1);
+    // Bloated subnet widths & inter-subnet gaps are compacted
+    expect(subShort.width!).toBe(150);
+    expect(subTall.width!).toBe(190);
+    expect(subTall.x! - (subShort.x! + subShort.width!)).toBeLessThan(60);
+    // Gap before s3 stays wide enough for the "via VPC endpoint" edge label
+    expect(s3.x! - (vpc.x! + vpc.width!)).toBeGreaterThanOrEqual(110);
+    expect(vpc.width!).toBeLessThan(500);
+  });
+
+  it('lets each inner container fit its own content height when equalContainerHeights is false', () => {
+    const root: ElkNode = {
+      id: 'root',
+      x: 0,
+      y: 0,
+      width: 1400,
+      height: 500,
+      properties: {
+        theme: 'default',
+        equalContainerHeights: false,
+        labelSize: 12,
+      },
+      children: [
+        {
+          id: 'vpc',
+          x: 40,
+          y: 40,
+          width: 900,
+          height: 400,
+          properties: {
+            type: 'container',
+            contentMinWidth: 80,
+            arrangement: {
+              mainAxis: 'horizontal',
+              align: 'center',
+              padding: { top: 55, right: 25, bottom: 25, left: 25 },
+            },
+          },
+          children: [
+            {
+              id: 'sub-short',
+              x: 25,
+              y: 120,
+              width: 220,
+              height: 250,
+              properties: {
+                type: 'container',
+                contentMinWidth: 150,
+                arrangement: {
+                  mainAxis: 'horizontal',
+                  align: 'center',
+                  padding: { top: 50, right: 25, bottom: 25, left: 25 },
+                },
+              },
+              children: [
+                {
+                  id: 'alb',
+                  x: 25,
+                  y: 50,
+                  width: 52,
+                  height: 90,
+                  properties: { type: 'service' },
+                },
+              ],
+            },
+            {
+              id: 'sub-tall',
+              x: 350,
+              y: 55,
+              width: 240,
+              height: 300,
+              properties: {
+                type: 'container',
+                contentMinWidth: 190,
+                arrangement: {
+                  mainAxis: 'vertical',
+                  align: 'center',
+                  padding: { top: 50, right: 25, bottom: 25, left: 25 },
+                },
+              },
+              children: [
+                {
+                  id: 'db1',
+                  x: 25,
+                  y: 50,
+                  width: 52,
+                  height: 90,
+                  properties: { type: 'service' },
+                },
+                {
+                  id: 'db2',
+                  x: 25,
+                  y: 180,
+                  width: 52,
+                  height: 90,
+                  properties: { type: 'service' },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      edges: [],
+    };
+
+    applyLayoutPostProcessing(root);
+    const vpc = root.children![0];
+    const subShort = vpc.children![0];
+    const subTall = vpc.children![1];
+
+    // Shorter subnet shrinks to its own content height (50 + 90 + 25 = 165)
+    expect(subShort.height).toBe(165);
+    expect(subTall.height).toBe(295);
+    expect(subShort.width).toBe(150);
+    expect(subTall.width).toBe(190);
+  });
+
+  it('keeps root containers at natural height while centering children inside stretched inner sibling containers', () => {
+    const root: ElkNode = {
+      id: 'root',
+      x: 0,
+      y: 0,
+      width: 1200,
+      height: 500,
+      properties: { theme: 'default', labelSize: 12 },
+      children: [
+        {
+          id: 'edge-layer',
+          x: 40,
+          y: 40,
+          width: 240,
+          height: 150,
+          properties: { type: 'container' },
+          children: [
+            {
+              id: 'cf',
+              x: 30,
+              y: 36,
+              width: 52,
+              height: 90,
+              properties: { type: 'service' },
+            },
+          ],
+        },
+        {
+          id: 'vpc',
+          x: 360,
+          y: 40,
+          width: 700,
+          height: 400,
+          properties: { type: 'container' },
+          children: [
+            {
+              id: 'sub-short',
+              x: 30,
+              y: 36,
+              width: 150,
+              height: 156,
+              properties: { type: 'container' },
+              children: [
+                {
+                  id: 'alb',
+                  x: 30,
+                  y: 36,
+                  width: 52,
+                  height: 90,
+                  properties: { type: 'service' },
+                },
+              ],
+            },
+            {
+              id: 'sub-tall',
+              x: 240,
+              y: 36,
+              width: 150,
+              height: 320,
+              properties: { type: 'container' },
+              children: [
+                {
+                  id: 'db1',
+                  x: 30,
+                  y: 36,
+                  width: 52,
+                  height: 90,
+                  properties: { type: 'service' },
+                },
+                {
+                  id: 'db2',
+                  x: 30,
+                  y: 190,
+                  width: 52,
+                  height: 90,
+                  properties: { type: 'service' },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      edges: [],
+    };
+
+    applyLayoutPostProcessing(root);
+    const edgeLayer = root.children![0];
+    const vpc = root.children![1];
+    const subShort = vpc.children![0];
+    const subTall = vpc.children![1];
+    const alb = subShort.children![0];
+
+    expect(edgeLayer.height).toBe(150);
+    expect(subShort.height).toBeCloseTo(subTall.height!, 1);
+    // Child inside stretched inner container is centered vertically rather than pinned at top
+    expect(alb.y!).toBeGreaterThan(80);
+  });
+
+  it('compacts non-arranged horizontal containers while keeping labeled edge clearance', () => {
+    const root: ElkNode = {
+      id: 'root',
+      x: 0,
+      y: 0,
+      width: 1200,
+      height: 400,
+      properties: { theme: 'default', labelSize: 12 },
+      children: [
+        {
+          id: 'app-subnet',
+          x: 40,
+          y: 40,
+          width: 900,
+          height: 180,
+          properties: { type: 'container', contentMinWidth: 160 },
+          children: [
+            {
+              id: 'api',
+              x: 30,
+              y: 40,
+              width: 52,
+              height: 90,
+              properties: { type: 'service' },
+            },
+            {
+              id: 'queue',
+              x: 350,
+              y: 40,
+              width: 52,
+              height: 90,
+              properties: { type: 'service' },
+            },
+            {
+              id: 'worker',
+              x: 680,
+              y: 40,
+              width: 52,
+              height: 90,
+              properties: { type: 'service' },
+            },
+          ],
+        },
+      ],
+      edges: [
+        {
+          id: 'e1',
+          sources: ['api'],
+          targets: ['queue'],
+          labels: [{ text: 'message-publish' }],
+          sections: [
+            {
+              id: 's1',
+              startPoint: { x: 82, y: 71 },
+              endPoint: { x: 350, y: 71 },
+            },
+          ],
+        },
+        {
+          id: 'e2',
+          sources: ['queue'],
+          targets: ['worker'],
+          sections: [
+            {
+              id: 's2',
+              startPoint: { x: 402, y: 71 },
+              endPoint: { x: 680, y: 71 },
+            },
+          ],
+        },
+      ],
+    };
+
+    applyLayoutPostProcessing(root);
+    const subnet = root.children![0];
+    const [api, queue, worker] = subnet.children!;
+    const labeledGap = queue.x! - (api.x! + api.width!);
+    const unlabeledGap = worker.x! - (queue.x! + queue.width!);
+
+    expect(labeledGap).toBeGreaterThanOrEqual(105);
+    expect(unlabeledGap).toBeLessThan(labeledGap);
+    expect(subnet.width!).toBeLessThan(600);
   });
 });
 
@@ -1026,4 +1589,716 @@ describe('spreadAlongSide on a short side', () => {
   it('centres a single end', () => {
     expectPositions(spreadAlongSide([7], SIDE), [26]);
   });
+});
+
+describe('global stacking gap and obstacle-free orthogonal routing', () => {
+  it('preserves declared stackGap in restack and grows parent when needed', () => {
+    const root: ElkNode = {
+      id: 'root',
+      x: 0,
+      y: 0,
+      width: 600,
+      height: 500,
+      children: [
+        {
+          id: 'col',
+          x: 20,
+          y: 20,
+          width: 200,
+          height: 240,
+          properties: {
+            type: 'container',
+            stackAxis: 'vertical',
+            stackGap: 90,
+            arrangement: {
+              mainAxis: 'vertical',
+              padding: { top: 20, right: 20, bottom: 20, left: 20 },
+            },
+          } as never,
+          children: [
+            {
+              id: 'c1',
+              x: 20,
+              y: 20,
+              width: 52,
+              height: 90,
+              properties: { type: 'service' },
+            },
+            {
+              id: 'c2',
+              x: 20,
+              y: 120,
+              width: 52,
+              height: 90,
+              properties: { type: 'service' },
+            },
+          ],
+        },
+      ],
+      edges: [],
+    };
+    root.properties = { theme: 'dotted' };
+    applyLayoutPostProcessing(root);
+    const col = root.children![0];
+    const [c1, c2] = col.children!;
+    expect(c2.y! - (c1.y! + c1.height!)).toBeCloseTo(90, 1);
+    expect(col.height!).toBeGreaterThanOrEqual(c2.y! + c2.height! + 20);
+  });
+
+  it('re-routes a top-hinted cross-container edge around foreign container headers and icons', () => {
+    const root: ElkNode = {
+      id: 'root',
+      x: 0,
+      y: 0,
+      width: 900,
+      height: 500,
+      properties: {
+        theme: 'default',
+        containerStyle: 'corner-icon',
+        labelSize: 12,
+      },
+      children: [
+        {
+          id: 'ext',
+          x: 20,
+          y: 120,
+          width: 140,
+          height: 110,
+          labels: [{ text: 'Third Party' }],
+          properties: { type: 'container' },
+          children: [],
+        },
+        {
+          id: 'mon',
+          x: 220,
+          y: 100,
+          width: 200,
+          height: 140,
+          labels: [{ text: 'Monitoring' }],
+          properties: { type: 'container' },
+          children: [
+            {
+              id: 'cw',
+              x: 70,
+              y: 36,
+              width: 52,
+              height: 90,
+              labels: [{ text: 'Cloudwatch' }],
+              properties: { type: 'service' },
+            },
+          ],
+        },
+        {
+          id: 'nat',
+          x: 500,
+          y: 140,
+          width: 52,
+          height: 90,
+          labels: [{ text: 'NAT Gateway' }],
+          properties: { type: 'service' },
+        },
+      ],
+      edges: [
+        {
+          id: 'nat-to-ext',
+          sources: ['nat'],
+          targets: ['ext'],
+          properties: { sideHintSource: 'N', sideHintTarget: 'N' },
+          sections: [
+            {
+              id: 's',
+              startPoint: { x: 526, y: 145 },
+              bendPoints: [
+                { x: 526, y: 125 },
+                { x: 320, y: 125 },
+                { x: 320, y: 150 },
+                { x: 90, y: 150 },
+                { x: 90, y: 100 },
+              ],
+              endPoint: { x: 90, y: 120 },
+            },
+          ],
+        },
+      ],
+    };
+
+    applyLayoutPostProcessing(root);
+    const mon = root.children!.find((c) => c.id === 'mon')!;
+    const mx0 = mon.x ?? 0;
+    const my0 = mon.y ?? 0;
+    const mx1 = mx0 + (mon.width ?? 0);
+    const my1 = my0 + (mon.height ?? 0);
+    const s = root.edges![0].sections![0];
+    const pts = [s.startPoint, ...(s.bendPoints ?? []), s.endPoint];
+    // Every inner segment must stay completely outside mon's final bounds
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const x0 = Math.min(a.x, b.x);
+      const x1 = Math.max(a.x, b.x);
+      const y0 = Math.min(a.y, b.y);
+      const y1 = Math.max(a.y, b.y);
+      const hitsMon = x1 > mx0 && x0 < mx1 && y1 > my0 && y0 < my1;
+      expect(hitsMon).toBe(false);
+    }
+  });
+
+  it('attaches bidirectional leaf bottom edges below the caption box and keeps facing narrow gaps straight', () => {
+    const root: ElkNode = {
+      id: 'root',
+      x: 0,
+      y: 0,
+      width: 600,
+      height: 500,
+      properties: {
+        theme: 'default',
+        containerStyle: 'corner-icon',
+        labelSize: 12,
+      },
+      children: [
+        {
+          id: 'sqs',
+          x: 200,
+          y: 40,
+          width: 72,
+          height: 90,
+          labels: [{ text: 'SQS' }],
+          properties: { type: 'service' },
+        },
+        {
+          id: 'fargate',
+          x: 100,
+          y: 162,
+          width: 280,
+          height: 150,
+          labels: [{ text: 'Fargate Services' }],
+          properties: { type: 'container' },
+        },
+      ],
+      edges: [
+        {
+          id: 'sqs-fargate',
+          sources: ['sqs'],
+          targets: ['fargate'],
+          properties: {
+            bidirectional: true,
+            sideHintSource: 'S',
+            sideHintTarget: 'N',
+          },
+          sections: [
+            {
+              id: 's0',
+              startPoint: { x: 256, y: 130 },
+              endPoint: { x: 256, y: 162 },
+              bendPoints: [],
+            },
+          ],
+        },
+      ],
+    };
+    root.properties = { theme: 'dotted' };
+    applyLayoutPostProcessing(root);
+    const s = root.edges![0].sections![0];
+    const pts = [s.startPoint, ...(s.bendPoints ?? []), s.endPoint];
+    // Attaches at bottom of SQS box (40 + 90 = 130) below caption, and stays razor-straight
+    expect(pts[0].y).toBe(130);
+    expect(pts[pts.length - 1].y).toBe(162);
+    expect(pts.length).toBe(2);
+    expect(pts[0].x).toBe(pts[1].x);
+  });
+
+  it('aligns lone edges on macro containers with their remote partners', () => {
+    const root: ElkNode = {
+      id: 'root',
+      x: 0,
+      y: 0,
+      width: 900,
+      height: 700,
+      properties: { theme: 'default' },
+      children: [
+        {
+          id: 'mon',
+          x: 40,
+          y: 50,
+          width: 200,
+          height: 180,
+          properties: { type: 'container' },
+        },
+        {
+          id: 'vpc',
+          x: 340,
+          y: 50,
+          width: 400,
+          height: 550,
+          properties: { type: 'container' },
+        },
+      ],
+      edges: [
+        {
+          id: 'vpc-to-mon',
+          sources: ['vpc'],
+          targets: ['mon'],
+          sections: [
+            {
+              id: 's0',
+              startPoint: { x: 340, y: 325 },
+              bendPoints: [
+                { x: 290, y: 325 },
+                { x: 290, y: 140 },
+              ],
+              endPoint: { x: 240, y: 140 },
+            },
+          ],
+        },
+      ],
+    };
+    root.properties = { theme: 'dotted' };
+    applyLayoutPostProcessing(root);
+    const s = root.edges![0].sections![0];
+    // Both endpoints align at y = 140 (center of mon) instead of dropping from vpc's y = 325
+    expect(s.startPoint.y).toBeCloseTo(140, 1);
+    expect(s.endPoint.y).toBeCloseTo(140, 1);
+  });
+
+  it('allows edges to cross empty wash inside a borderless zone while avoiding its title and children', () => {
+    const root: ElkNode = {
+      id: 'root',
+      x: 0,
+      y: 0,
+      width: 900,
+      height: 600,
+      properties: {
+        theme: 'default',
+        containerStyle: 'corner-icon',
+        labelSize: 12,
+      },
+      children: [
+        {
+          id: 'ecr',
+          x: 40,
+          y: 420,
+          width: 72,
+          height: 90,
+          labels: [{ text: 'ECR' }],
+          properties: { type: 'service' },
+        },
+        {
+          id: 'pub-subnet',
+          x: 240,
+          y: 60,
+          width: 200,
+          height: 460,
+          labels: [{ text: 'Public subnet' }],
+          properties: { type: 'container', borderless: true },
+          children: [
+            {
+              id: 'lb',
+              x: 64,
+              y: 120,
+              width: 72,
+              height: 90,
+              labels: [{ text: 'LB' }],
+              properties: { type: 'service' },
+            },
+          ],
+        },
+        {
+          id: 'fargate',
+          x: 560,
+          y: 340,
+          width: 200,
+          height: 120,
+          labels: [{ text: 'Fargate Services' }],
+          properties: { type: 'container' },
+        },
+      ],
+      edges: [
+        {
+          id: 'ecr-to-fargate',
+          sources: ['ecr'],
+          targets: ['fargate'],
+          sections: [
+            {
+              id: 's0',
+              startPoint: { x: 112, y: 451 },
+              bendPoints: [
+                { x: 500, y: 451 },
+                { x: 500, y: 400 },
+              ],
+              endPoint: { x: 560, y: 400 },
+            },
+          ],
+        },
+      ],
+    };
+    root.properties = { theme: 'dotted' };
+    applyLayoutPostProcessing(root);
+    const s = root.edges![0].sections![0];
+    const pts = [s.startPoint, ...(s.bendPoints ?? []), s.endPoint];
+    // Stays horizontally aligned around y ~ 451 across pub-subnet's empty lower wash,
+    // instead of plunging below pub-subnet's bottom at y = 520.
+    const pub = root.children!.find((c) => c.id === 'pub-subnet')!;
+    const px0 = pub.x ?? 0;
+    const px1 = px0 + (pub.width ?? 0);
+    const py0 = pub.y ?? 0;
+    const lb = pub.children![0];
+    const lx0 = px0 + (lb.x ?? 0);
+    const lx1 = lx0 + (lb.width ?? 0);
+    const ly0 = py0 + (lb.y ?? 0);
+    const ly1 = ly0 + (lb.height ?? 0);
+    let crossesWash = false;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const x0 = Math.min(a.x, b.x);
+      const x1 = Math.max(a.x, b.x);
+      const y0 = Math.min(a.y, b.y);
+      const y1 = Math.max(a.y, b.y);
+      expect(x1 > lx0 && x0 < lx1 && y1 > ly0 && y0 < ly1).toBe(false);
+      expect(x1 > px0 && x0 < px1 && y1 > py0 && y0 < py0 + 30).toBe(false);
+      if (x0 <= px0 && x1 >= px1 && y0 >= ly1 && y1 < py0 + (pub.height ?? 0)) {
+        crossesWash = true;
+      }
+    }
+    expect(crossesWash).toBe(true);
+    for (const p of pts) {
+      expect(p.y).toBeLessThan(500);
+    }
+  });
+
+  it('reroutes crossing edges around open corridors to minimize crossings', () => {
+    const root: ElkNode = {
+      id: 'root',
+      x: 0,
+      y: 0,
+      width: 600,
+      height: 400,
+      properties: { theme: 'default' },
+      children: [
+        {
+          id: 'a1',
+          x: 40,
+          y: 150,
+          width: 60,
+          height: 80,
+          properties: { type: 'service' },
+        },
+        {
+          id: 'b1',
+          x: 240,
+          y: 150,
+          width: 60,
+          height: 80,
+          properties: { type: 'service' },
+        },
+        {
+          id: 'b2',
+          x: 240,
+          y: 260,
+          width: 60,
+          height: 80,
+          properties: { type: 'service' },
+        },
+        {
+          id: 'c1',
+          x: 460,
+          y: 260,
+          width: 60,
+          height: 80,
+          properties: { type: 'service' },
+        },
+      ],
+      edges: [
+        // Vertical straight link at x = 270 from b1 (south) to b2 (north)
+        {
+          id: 'b1-to-b2',
+          sources: ['b1'],
+          targets: ['b2'],
+          sections: [
+            {
+              id: 's0',
+              startPoint: { x: 270, y: 202 },
+              endPoint: { x: 270, y: 260 },
+            },
+          ],
+        },
+        // Long edge routed directly across b1-to-b2 through the middle corridor
+        {
+          id: 'a1-to-c1',
+          sources: ['a1'],
+          targets: ['c1'],
+          sections: [
+            {
+              id: 's1',
+              startPoint: { x: 100, y: 181 },
+              bendPoints: [
+                { x: 160, y: 181 },
+                { x: 160, y: 245 },
+                { x: 390, y: 245 },
+                { x: 390, y: 291 },
+              ],
+              endPoint: { x: 460, y: 291 },
+            },
+          ],
+        },
+      ],
+    };
+
+    applyLayoutPostProcessing(root);
+
+    const e0 = root.edges![0].sections![0];
+    const p0 = [e0.startPoint, ...(e0.bendPoints ?? []), e0.endPoint];
+    const e1 = root.edges![1].sections![0];
+    const p1 = [e1.startPoint, ...(e1.bendPoints ?? []), e1.endPoint];
+
+    let crossings = 0;
+    for (let i = 0; i < p0.length - 1; i++) {
+      for (let j = 0; j < p1.length - 1; j++) {
+        const a1 = p0[i],
+          a2 = p0[i + 1],
+          b1 = p1[j],
+          b2 = p1[j + 1];
+        const aV = Math.abs(a1.x - a2.x) < 1;
+        const bH = Math.abs(b1.y - b2.y) < 1;
+        if (
+          aV &&
+          bH &&
+          a1.x > Math.min(b1.x, b2.x) + 1 &&
+          a1.x < Math.max(b1.x, b2.x) - 1 &&
+          b1.y > Math.min(a1.y, a2.y) + 1 &&
+          b1.y < Math.max(a1.y, a2.y) - 1
+        ) {
+          crossings++;
+        }
+      }
+    }
+    expect(crossings).toBe(0);
+  });
+
+  it('keeps parent-to-child inward connectors straight without outside detours', () => {
+    const root: ElkNode = {
+      id: 'root',
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 300,
+      properties: { theme: 'default' },
+      children: [
+        {
+          id: 'group',
+          x: 60,
+          y: 40,
+          width: 220,
+          height: 200,
+          properties: { type: 'container' },
+          children: [
+            {
+              id: 'worker',
+              x: 40,
+              y: 69,
+              width: 82,
+              height: 110,
+              properties: { type: 'service' },
+            },
+          ],
+        },
+      ],
+      edges: [
+        {
+          id: 'group-to-worker',
+          sources: ['group'],
+          targets: ['worker'],
+          sections: [
+            {
+              id: 's0',
+              startPoint: { x: 60, y: 140 },
+              endPoint: { x: 100, y: 140 },
+            },
+          ],
+        },
+      ],
+    };
+
+    applyLayoutPostProcessing(root);
+    const sec = root.edges![0].sections![0];
+    expect(sec.bendPoints ?? []).toHaveLength(0);
+    expect(sec.startPoint.x).toBe(60);
+    expect(sec.endPoint.x).toBe(100);
+  });
+
+  it('equalizes sibling container widths and compacts vertical row spacing in TB/BT diagrams', () => {
+    const root: ElkNode = {
+      id: 'root',
+      x: 0,
+      y: 0,
+      width: 500,
+      height: 700,
+      properties: { theme: 'default', mainAxis: 'vertical' },
+      layoutOptions: { 'elk.direction': 'DOWN' },
+      children: [
+        {
+          id: 'vpc',
+          x: 40,
+          y: 40,
+          width: 420,
+          height: 620,
+          properties: {
+            type: 'container',
+            mainAxis: 'vertical',
+            arrangement: {
+              mainAxis: 'vertical',
+              padding: { top: 44, right: 30, bottom: 30, left: 30 },
+            },
+          },
+          children: [
+            {
+              id: 'top-sub',
+              x: 40,
+              y: 44,
+              width: 180,
+              height: 150,
+              properties: { type: 'container', cssClass: 'aws-subnet-public' },
+              children: [
+                {
+                  id: 'alb',
+                  x: 40,
+                  y: 44,
+                  width: 52,
+                  height: 80,
+                  properties: { type: 'service' },
+                },
+              ],
+            },
+            {
+              id: 'bot-sub',
+              x: 40,
+              y: 400,
+              width: 340,
+              height: 150,
+              properties: { type: 'container', cssClass: 'aws-subnet-private' },
+              children: [
+                {
+                  id: 'ecs',
+                  x: 40,
+                  y: 44,
+                  width: 52,
+                  height: 80,
+                  properties: { type: 'service' },
+                },
+                {
+                  id: 'db',
+                  x: 200,
+                  y: 44,
+                  width: 52,
+                  height: 80,
+                  properties: { type: 'service' },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      edges: [
+        {
+          id: 'e0',
+          sources: ['alb'],
+          targets: ['ecs'],
+          sections: [
+            {
+              id: 's0',
+              startPoint: { x: 106, y: 208 },
+              endPoint: { x: 106, y: 484 },
+            },
+          ],
+        },
+      ],
+    };
+
+    applyLayoutPostProcessing(root);
+    const vpc = root.children![0];
+    const topSub = vpc.children![0];
+    const botSub = vpc.children![1];
+    expect(topSub.width).toBe(botSub.width);
+    expect(topSub.x).toBe(botSub.x);
+    // Bloated 206px vertical gap between top-sub (bottom=194) and bot-sub (y=400) was compacted
+    expect(
+      (botSub.y ?? 0) - ((topSub.y ?? 0) + (topSub.height ?? 0))
+    ).toBeLessThan(80);
+  });
+
+  it('straightens vertical N/S leaf links horizontally in TB layouts', () => {
+    const root: ElkNode = {
+      id: 'root',
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 500,
+      properties: { theme: 'default', mainAxis: 'vertical' },
+      layoutOptions: { 'elk.direction': 'DOWN' },
+      children: [
+        {
+          id: 'a',
+          x: 100,
+          y: 40,
+          width: 52,
+          height: 80,
+          properties: { type: 'service' },
+        },
+        {
+          id: 'b',
+          x: 112,
+          y: 220,
+          width: 52,
+          height: 80,
+          properties: { type: 'service' },
+        },
+      ],
+      edges: [
+        {
+          id: 'e0',
+          sources: ['a'],
+          targets: ['b'],
+          sections: [
+            {
+              id: 's0',
+              startPoint: { x: 126, y: 120 },
+              bendPoints: [
+                { x: 126, y: 170 },
+                { x: 138, y: 170 },
+              ],
+              endPoint: { x: 138, y: 220 },
+            },
+          ],
+        },
+      ],
+    };
+
+    applyLayoutPostProcessing(root);
+    expect(root.children![0].x).toBe(root.children![1].x);
+  });
+});
+
+it('repairs sibling overlap after nested container resizing', () => {
+  const root: ElkNode = {
+    id: 'root',
+    width: 400,
+    height: 300,
+    children: [
+      {
+        id: 'group',
+        width: 250,
+        height: 200,
+        x: 0,
+        y: 0,
+        children: [
+          { id: 'a', x: 20, y: 60, width: 120, height: 100 },
+          { id: 'b', x: 115, y: 60, width: 120, height: 100 },
+        ],
+      },
+    ],
+  };
+  const warnings = applyLayoutPostProcessing(root);
+  const [a, b] = root.children![0].children!;
+  expect(b.x!).toBeGreaterThanOrEqual(a.x! + a.width!);
+  expect(warnings).toEqual([]);
 });

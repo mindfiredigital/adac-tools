@@ -115,6 +115,7 @@ describe('ELK Builder', () => {
           type: 'api',
         },
       ],
+      layoutOptions: { theme: 'dotted' },
     };
 
     const graph = await buildElkGraph(config);
@@ -322,6 +323,7 @@ describe('ELK Builder', () => {
           technology: 'Node.js',
         },
       ],
+      layoutOptions: { theme: 'dotted' },
     };
 
     const graph = await buildElkGraph(config);
@@ -342,6 +344,7 @@ describe('ELK Builder', () => {
     const regionConfig: AdacConfig = {
       version: '0.1',
       metadata: { name: 'Region Test', created: '2023-10-27' },
+      layoutOptions: { theme: 'dotted' },
       infrastructure: {
         clouds: [
           {

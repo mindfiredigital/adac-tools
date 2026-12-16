@@ -420,6 +420,31 @@ describe('renderer: edge labels', () => {
       h: +m[4],
     }));
 
+  it('places a vertical connection label beside its stroke', async () => {
+    const svg = await renderSvg({
+      id: 'root',
+      layoutOptions: { 'elk.algorithm': 'layered', 'elk.direction': 'DOWN' },
+      children: [leaf('a'), leaf('b')],
+      edges: [
+        {
+          id: 'ab',
+          sources: ['a'],
+          targets: ['b'],
+          labels: [{ text: 'Read' }],
+        },
+      ],
+    });
+    const labels = rects(
+      svg,
+      /<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)" rx="2" [^>]*fill-opacity="0.85"/g
+    );
+    expect(labels).toHaveLength(1);
+    const [label] = labels;
+    const a = nodeRect(svg, 'a');
+    const x = a.x + a.w / 2;
+    expect(label.x > x || label.x + label.w < x).toBe(true);
+  });
+
   it('never draws a label on top of a node or another label', async () => {
     const yamlText = fs
       .readFileSync(
@@ -436,7 +461,7 @@ describe('renderer: edge labels', () => {
 
     const labels = rects(
       svg,
-      /<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)" rx="2" fill="white" fill-opacity="0.85"\/>/g
+      /<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)" rx="2" fill="(?:white|#FFFFFF)" fill-opacity="0.85"\/>/g
     );
     const cards = rects(
       svg,
@@ -463,6 +488,15 @@ describe('renderer: edge labels', () => {
     );
     const { svg } = await generateDiagramSvg(yamlText, 'elk');
     expect(svg).not.toContain('class="edge-label"');
+  });
+
+  it('balances two-line captions when multiple word breaks fit', async () => {
+    const svg = await renderSvg({
+      id: 'root',
+      children: [leaf('AWS Order Event Queue', { labelMaxChars: 17 })],
+    });
+    expect(svg).toContain('>AWS Order</text>');
+    expect(svg).toContain('>Event Queue</text>');
   });
 
   it('limits characters on a label line with labelMaxChars', async () => {
@@ -761,6 +795,7 @@ describe('renderer: legend placement (elk)', () => {
     id: 'root',
     width: 1000,
     height: 800,
+    properties: { theme: 'dotted' },
     children: [
       container('aws', 20, 20, 960, 760, [
         container('vpc', 20, 40, 920, 700, [
@@ -837,6 +872,7 @@ describe('renderer: legend placement (elk)', () => {
     // against a legend that needs 200px
     const svg = await renderSvg({
       id: 'root',
+      properties: { theme: 'dotted' },
       layoutOptions: { 'elk.algorithm': 'layered', 'elk.direction': 'DOWN' },
       children: [leaf('a'), leaf('b')],
       edges: [
@@ -891,4 +927,151 @@ describe('renderer: legend placement (elk)', () => {
     expect(l.y + l.h).toBeLessThanOrEqual(svgHeight(svg));
     for (const n of wall) expect(hits(l, nodeRect(svg, n.id))).toBe(false);
   });
+});
+
+describe('renderer: unified direction support on non-ELK engines', () => {
+  const directedYaml = (direction: 'LR' | 'RL' | 'TB' | 'BT') => `
+version: "0.2"
+metadata:
+  name: "Direction Test"
+  created: "2026-01-01"
+layoutOptions:
+  direction: ${direction}
+infrastructure:
+  clouds:
+    - id: "aws-1"
+      provider: "aws"
+      region: "us-east-1"
+      services:
+        - id: "edge"
+          service: "route53"
+          name: "Edge"
+        - id: "api"
+          service: "lambda"
+          name: "API"
+connections:
+  - id: "c1"
+    from: "edge"
+    to: "api"
+    type: "api-call"
+`;
+
+  it.each(['custom', 'orthogonal'] as const)(
+    'honours LR, RL, TB, and BT directions on %s engine',
+    async (engine) => {
+      const lr = await generateDiagramSvg(directedYaml('LR'), engine, false);
+      expect(nodeRect(lr.svg, 'edge').x).toBeLessThan(
+        nodeRect(lr.svg, 'api').x
+      );
+
+      const rl = await generateDiagramSvg(directedYaml('RL'), engine, false);
+      expect(nodeRect(rl.svg, 'edge').x).toBeGreaterThan(
+        nodeRect(rl.svg, 'api').x
+      );
+
+      const tb = await generateDiagramSvg(directedYaml('TB'), engine, false);
+      expect(nodeRect(tb.svg, 'edge').y).toBeLessThan(
+        nodeRect(tb.svg, 'api').y
+      );
+
+      const bt = await generateDiagramSvg(directedYaml('BT'), engine, false);
+      expect(nodeRect(bt.svg, 'edge').y).toBeGreaterThan(
+        nodeRect(bt.svg, 'api').y
+      );
+    }
+  );
+
+  const containerGridYaml = (direction: 'LR' | 'RL' | 'TB' | 'BT') => `
+version: "0.2"
+metadata:
+  name: "Container Grid Direction"
+  created: "2026-01-01"
+infrastructure:
+  clouds:
+    - id: "aws-1"
+      provider: "aws"
+      region: "us-east-1"
+      services:
+        - id: "vpc"
+          service: "vpc"
+          name: "VPC"
+          visual:
+            layout:
+              direction: ${direction}
+        - id: "first"
+          service: "route53"
+          name: "First"
+          configuration: { vpc: "vpc" }
+        - id: "second"
+          service: "lambda"
+          name: "Second"
+          configuration: { vpc: "vpc" }
+`;
+
+  it.each(['custom', 'orthogonal'] as const)(
+    'honours explicit per-container direction without local edges on %s engine',
+    async (engine) => {
+      const lr = await generateDiagramSvg(
+        containerGridYaml('LR'),
+        engine,
+        false
+      );
+      expect(nodeRect(lr.svg, 'first').x).toBeLessThan(
+        nodeRect(lr.svg, 'second').x
+      );
+
+      const rl = await generateDiagramSvg(
+        containerGridYaml('RL'),
+        engine,
+        false
+      );
+      expect(nodeRect(rl.svg, 'first').x).toBeGreaterThan(
+        nodeRect(rl.svg, 'second').x
+      );
+
+      const tb = await generateDiagramSvg(
+        containerGridYaml('TB'),
+        engine,
+        false
+      );
+      expect(nodeRect(tb.svg, 'first').y).toBeLessThan(
+        nodeRect(tb.svg, 'second').y
+      );
+
+      const bt = await generateDiagramSvg(
+        containerGridYaml('BT'),
+        engine,
+        false
+      );
+      expect(nodeRect(bt.svg, 'first').y).toBeGreaterThan(
+        nodeRect(bt.svg, 'second').y
+      );
+    }
+  );
+});
+
+it('keeps cost badges below captions and inside ELK cards', async () => {
+  const service = leaf('Billing', { background: true });
+  service.width = 52;
+  service.height = 90;
+  service.layoutOptions = {
+    'elk.nodeSize.constraints': 'NODE_LABELS MINIMUM_SIZE',
+    'elk.nodeSize.minimum': '(52, 90)',
+  };
+  const svg = await renderSvg(
+    { id: 'root', children: [service] },
+    'elk',
+    undefined,
+    undefined,
+    { Billing: 0.31 }
+  );
+  const card = nodeRect(svg, 'Billing');
+  const baseline = Number(
+    /<text[^>]* y="([\d.]+)"[^>]*>Billing<\/text>/.exec(svg)?.[1]
+  );
+  const top = Number(
+    /<rect[^>]* y="([\d.]+)"[^>]*height="14"[^>]*fill="#1E293B"/.exec(svg)?.[1]
+  );
+  expect(top).toBeGreaterThan(baseline + 4);
+  expect(top + 14).toBeLessThanOrEqual(card.y + card.h);
 });
