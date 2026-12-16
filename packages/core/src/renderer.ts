@@ -119,7 +119,7 @@ const CSS_STYLES = `
     font-variant-ligatures: none;
     text-rendering:         optimizeLegibility;
     shape-rendering:        geometricPrecision;
-    background-color:       var(--canvas-bg);
+    background-color:       var(--canvas-bg, #EEF2F7);
   }
 
   /* ── Canvas roots ── */
@@ -128,7 +128,7 @@ const CSS_STYLES = `
     stroke-width: 1.5px !important;
   }
   .aws-root, .gcp-root, .azure-root {
-    fill:   var(--canvas-bg);
+    fill:   var(--canvas-bg, #EEF2F7);
     stroke: none;
   }
 
@@ -138,33 +138,33 @@ const CSS_STYLES = `
   .aws-container { fill: none; }
 
   .aws-vpc {
-    fill:             var(--aws-vpc-bg);
-    stroke:           var(--aws-vpc-border);
+    fill:             var(--aws-vpc-bg, #F9F4FF);
+    stroke:           var(--aws-vpc-border, #7C3AED);
     stroke-dasharray: 10 5;
     stroke-width:     2px;
     filter:           url(#containerShadow);
   }
   .aws-az {
-    fill:             var(--aws-az-bg);
-    stroke:           var(--aws-az-border);
+    fill:             var(--aws-az-bg, #F8FAFC);
+    stroke:           var(--aws-az-border, #B0BACC);
     stroke-dasharray: 6 4;
     stroke-width:     1.5px;
   }
   .aws-subnet-public {
-    fill:             var(--aws-pub-bg);
-    stroke:           var(--aws-pub-border);
+    fill:             var(--aws-pub-bg, #F0FDF4);
+    stroke:           var(--aws-pub-border, #16A34A);
     stroke-dasharray: 5 3;
     stroke-width:     1.5px;
   }
   .aws-subnet-private {
-    fill:             var(--aws-priv-bg);
-    stroke:           var(--aws-priv-border);
+    fill:             var(--aws-priv-bg, #F0F9FF);
+    stroke:           var(--aws-priv-border, #0369A1);
     stroke-dasharray: 5 3;
     stroke-width:     1.5px;
   }
   .aws-compute-cluster {
-    fill:             var(--aws-cluster-bg);
-    stroke:           var(--aws-cluster-border);
+    fill:             var(--aws-cluster-bg, #FFFBEB);
+    stroke:           var(--aws-cluster-border, #D97706);
     stroke-dasharray: 6 3;
     stroke-width:     2px;
     filter:           url(#containerShadow);
@@ -172,21 +172,21 @@ const CSS_STYLES = `
 
   /* AWS Typography */
   .aws-container-label {
-    font-family:    var(--font-aws);
+    font-family:    var(--font-aws, "Amazon Ember", "Inter", "Segoe UI", system-ui, sans-serif);
     font-size:      11px;
     font-weight:    700;
-    fill:           var(--text-900);
+    fill:           var(--text-900, #0F172A);
     letter-spacing: 0.06em;
     text-transform: uppercase;
   }
   .aws-node-label {
-    font-family: var(--font-aws);
+    font-family: var(--font-aws, "Amazon Ember", "Inter", "Segoe UI", system-ui, sans-serif);
     font-size:   10px;
     font-weight: 500;
-    fill:        var(--text-600);
+    fill:        var(--text-600, #475569);
   }
   .aws-edge {
-    stroke:         var(--aws-edge);
+    stroke:         var(--aws-edge, #8FA3BF);
     stroke-width:   1.5px;
     stroke-opacity: 0.85;
     fill:           none;
@@ -194,32 +194,32 @@ const CSS_STYLES = `
 
   /* ── GCP CONTAINERS ── */
   .gcp-vpc {
-    fill:             var(--gcp-vpc-bg);
-    stroke:           var(--gcp-vpc-border);
+    fill:             var(--gcp-vpc-bg, #EEF2FF);
+    stroke:           var(--gcp-vpc-border, #1A73E8);
     stroke-dasharray: 10 5;
     stroke-width:     2px;
     filter:           url(#containerShadow);
   }
   .gcp-region {
-    fill:             var(--gcp-region-bg);
-    stroke:           var(--gcp-region-border);
+    fill:             var(--gcp-region-bg, #F0FDF4);
+    stroke:           var(--gcp-region-border, #1E8E3E);
     stroke-dasharray: 6 3;
     stroke-width:     2px;
   }
   .gcp-zone {
-    fill:             var(--gcp-zone-bg);
-    stroke:           var(--gcp-zone-border);
+    fill:             var(--gcp-zone-bg, #F5F8FF);
+    stroke:           var(--gcp-zone-border, #4285F4);
     stroke-dasharray: 4 4;
     stroke-width:     1.2px;
   }
   .gcp-subnet {
-    fill:             var(--gcp-subnet-bg);
-    stroke:           var(--gcp-subnet-border);
+    fill:             var(--gcp-subnet-bg, #EEF2FF);
+    stroke:           var(--gcp-subnet-border, #1A73E8);
     stroke-width:     1.5px;
   }
   .gcp-compute-cluster {
-    fill:             var(--gcp-cluster-bg);
-    stroke:           var(--gcp-cluster-border);
+    fill:             var(--gcp-cluster-bg, #FFF7ED);
+    stroke:           var(--gcp-cluster-border, #EA580C);
     stroke-dasharray: 5 3;
     stroke-width:     2px;
     filter:           url(#containerShadow);
@@ -227,21 +227,21 @@ const CSS_STYLES = `
 
   /* GCP Typography */
   .gcp-container-label {
-    font-family:    var(--font-gcp);
+    font-family:    var(--font-gcp, "Google Sans", "Product Sans", Roboto, system-ui, sans-serif);
     font-size:      11px;
     font-weight:    700;
-    fill:           var(--text-900);
+    fill:           var(--text-900, #0F172A);
     letter-spacing: 0.06em;
     text-transform: uppercase;
   }
   .gcp-node-label {
-    font-family: var(--font-gcp);
+    font-family: var(--font-gcp, "Google Sans", "Product Sans", Roboto, system-ui, sans-serif);
     font-size:   10px;
     font-weight: 400;
-    fill:        var(--text-600);
+    fill:        var(--text-600, #475569);
   }
   .gcp-edge {
-    stroke:         var(--gcp-edge);
+    stroke:         var(--gcp-edge, #4285F4);
     stroke-width:   1.5px;
     stroke-opacity: 0.75;
     fill:           none;
@@ -249,27 +249,27 @@ const CSS_STYLES = `
 
   /* ── Azure Containers ── */
   .azure-rg {
-    fill:             var(--azure-rg-bg);
-    stroke:           var(--azure-rg-border);
+    fill:             var(--azure-rg-bg, #EFF6FF);
+    stroke:           var(--azure-rg-border, #0078D4);
     stroke-dasharray: 10 5;
     stroke-width:     2px;
     filter:           url(#containerShadow);
   }
   .azure-subscription {
-    fill:             var(--azure-vnet-bg);
-    stroke:           var(--azure-vnet-border);
+    fill:             var(--azure-vnet-bg, #DBEAFE);
+    stroke:           var(--azure-vnet-border, #2563EB);
     stroke-dasharray: 6 3;
     stroke-width:     2px;
   }
   .azure-container {
-    fill:             var(--azure-subnet-bg);
-    stroke:           var(--azure-subnet-border);
+    fill:             var(--azure-subnet-bg, #EFF6FF);
+    stroke:           var(--azure-subnet-border, #0078D4);
     stroke-dasharray: 5 3;
     stroke-width:     1.5px;
   }
   .azure-compute-cluster {
-    fill:             var(--azure-cluster-bg);
-    stroke:           var(--azure-cluster-border);
+    fill:             var(--azure-cluster-bg, #FFF7ED);
+    stroke:           var(--azure-cluster-border, #EA580C);
     stroke-dasharray: 5 3;
     stroke-width:     2px;
     filter:           url(#containerShadow);
@@ -277,21 +277,21 @@ const CSS_STYLES = `
 
   /* Azure Typography */
   .azure-container-label {
-    font-family:    var(--font-azure);
+    font-family:    var(--font-azure, "Segoe UI", "Inter", system-ui, sans-serif);
     font-size:      11px;
     font-weight:    700;
-    fill:           var(--text-900);
+    fill:           var(--text-900, #0F172A);
     letter-spacing: 0.06em;
     text-transform: uppercase;
   }
   .azure-node-label {
-    font-family: var(--font-azure);
+    font-family: var(--font-azure, "Segoe UI", "Inter", system-ui, sans-serif);
     font-size:   10px;
     font-weight: 400;
-    fill:        var(--text-600);
+    fill:        var(--text-600, #475569);
   }
   .azure-edge {
-    stroke:         var(--azure-edge);
+    stroke:         var(--azure-edge, #0078D4);
     stroke-width:   1.5px;
     stroke-opacity: 0.70;
     fill:           none;
@@ -299,8 +299,8 @@ const CSS_STYLES = `
 
   /* ── SERVICE NODE CARDS ── */
   .node-card {
-    fill:   var(--card-bg);
-    stroke: var(--card-border);
+    fill:   var(--card-bg, #FFFFFF);
+    stroke: var(--card-border, #DDE3ED);
     stroke-width: 1px;
     filter: url(#nodeShadow);
   }
@@ -321,11 +321,11 @@ const CSS_STYLES = `
 
   /* ── COMPLIANCE ── */
   .compliance-ok {
-    stroke:       var(--ok-color) !important;
+    stroke:       var(--ok-color, #16A34A) !important;
     stroke-width: 2px !important;
   }
   .compliance-fail {
-    stroke:       var(--fail-color) !important;
+    stroke:       var(--fail-color, #DC2626) !important;
     stroke-width: 2px !important;
   }
 
@@ -335,7 +335,7 @@ const CSS_STYLES = `
     rx:     4px;
   }
   .cost-badge-text {
-    font-family: var(--font-aws);
+    font-family: var(--font-aws, "Amazon Ember", "Inter", "Segoe UI", system-ui, sans-serif);
     font-size:   9px;
     font-weight: 600;
     fill:        #FFFFFF;
@@ -349,19 +349,19 @@ const CSS_STYLES = `
     rx:     6px;
   }
   .legend-title {
-    font-family: var(--font-aws);
+    font-family: var(--font-aws, "Amazon Ember", "Inter", "Segoe UI", system-ui, sans-serif);
     font-size:   12px;
     font-weight: 700;
     fill:        #0F172A;
   }
   .legend-item-text {
-    font-family: var(--font-aws);
+    font-family: var(--font-aws, "Amazon Ember", "Inter", "Segoe UI", system-ui, sans-serif);
     font-size:   10px;
     font-weight: 500;
     fill:        #475569;
   }
   .edge-label {
-    font-family: var(--font-aws);
+    font-family: var(--font-aws, "Amazon Ember", "Inter", "Segoe UI", system-ui, sans-serif);
     font-size:   9px;
     font-weight: 500;
     fill:        #475569;
@@ -386,10 +386,10 @@ const CSS_STYLES = `
 
   /* ── Clean Theme and Corner-Icon Overrides ─────────────── */
   .diagram-title {
-    font-family: var(--font-aws);
+    font-family: var(--font-aws, "Amazon Ember", "Inter", "Segoe UI", system-ui, sans-serif);
     font-size:   16px;
     font-weight: 700;
-    fill:        var(--text-900);
+    fill:        var(--text-900, #232F3E);
   }
 
   svg.theme-clean .aws-vpc,
@@ -418,6 +418,10 @@ const CSS_STYLES = `
     stroke-dasharray: none;
     stroke-width:     1px;
     filter:           none;
+  svg.theme-clean .aws-vpc {
+    stroke: var(--aws-vpc-border, #8C4FFF);
+  }
+
   }
 
   svg.theme-clean .aws-subnet,
@@ -458,13 +462,13 @@ const CSS_STYLES = `
   }
 
   svg.theme-clean .edge-label {
-    fill:      var(--text-600);
-    stroke:    var(--canvas-bg);
+    fill:      var(--text-600, #475569);
+    stroke:    var(--canvas-bg, #FFFFFF);
     font-size: var(--edge-label-size, 11px);
   }
 
   svg.theme-clean .legend-item-text {
-    fill:      var(--text-600);
+    fill:      var(--text-600, #475569);
     font-size: var(--edge-label-size, 11px);
   }
 
@@ -481,17 +485,17 @@ const CSS_STYLES = `
   svg.theme-has-label-size .aws-node-label,
   svg.theme-has-label-size .gcp-node-label,
   svg.theme-has-label-size .azure-node-label {
-    font-size: var(--label-size);
+    font-size: var(--label-size, 12px);
   }
 
   svg.theme-has-label-size .aws-container-label,
   svg.theme-has-label-size .gcp-container-label,
   svg.theme-has-label-size .azure-container-label {
-    font-size: var(--container-label-size);
+    font-size: var(--container-label-size, 12px);
   }
 
   svg.theme-has-label-size .edge-label {
-    font-size: var(--edge-label-size);
+    font-size: var(--edge-label-size, 11px);
   }
 `;
 
@@ -5838,14 +5842,8 @@ export async function renderSvg(
         LY = Math.max(20, Math.min(clearPosition.y, maxLegendY));
       }
     }
-    const edgeColor =
-      provider === 'gcp'
-        ? '#4285F4'
-        : provider === 'azure'
-          ? '#0078D4'
-          : '#8FA3BF';
     const items = [
-      { color: edgeColor, label: 'Relationship' },
+      { color: effectiveDefaultEdgeColor, label: 'Relationship' },
       { color: '#16A34A', label: 'Compliant' },
       { color: '#DC2626', label: 'Non-Compliant' },
     ];
@@ -5853,8 +5851,8 @@ export async function renderSvg(
     legendContent += `<text x="${LX + 10}" y="${LY + 22}" class="legend-title">Legend</text>`;
     items.forEach((item, i) => {
       const iy = LY + 42 + i * 14;
-      legendContent += `<line x1="${LX + 10}" y1="${iy}" x2="${LX + 30}" y2="${iy}" stroke="${item.color}" stroke-width="2" />`;
-      legendContent += `<text x="${LX + 35}" y="${iy + 4}" class="legend-item-text">${item.label}</text>`;
+      legendContent += `<line x1="${LX + 10}" y1="${iy}" x2="${LX + 30}" y2="${iy}" stroke="${escapeXml(item.color)}" stroke-width="2" />`;
+      legendContent += `<text x="${LX + 35}" y="${iy + 4}" class="legend-item-text">${escapeXml(item.label)}</text>`;
     });
     return `<g id="legend">${legendContent}</g>`;
   };
